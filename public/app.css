@@ -351,7 +351,21 @@ ul.dots.num li::before { counter-increment: n; content: counter(n); width: 18px;
 .kdot { width: 8px; height: 8px; border-radius: 50%; background: var(--bad); box-shadow: 0 0 0 3px color-mix(in srgb, var(--bad) 18%, transparent); }
 .kdot.ok { background: var(--ok); box-shadow: 0 0 0 3px color-mix(in srgb, var(--ok) 18%, transparent); }
 .kdot.wait { background: var(--warn); box-shadow: 0 0 0 3px color-mix(in srgb, var(--warn) 18%, transparent); }
-.dlg-key { max-width: 600px; }
+.chip-key[data-prov="gemini"] #keyLabel, .chip-key[data-prov="oneport"] #keyLabel { padding: 1px 8px; border-radius: 999px; font-size: 12.5px; }
+.chip-key[data-prov="gemini"] #keyLabel { background: color-mix(in srgb, #4285f4 16%, transparent); color: color-mix(in srgb, #4285f4 75%, var(--text)); }
+.chip-key[data-prov="oneport"] #keyLabel { background: color-mix(in srgb, #10a37f 16%, transparent); color: color-mix(in srgb, #10a37f 75%, var(--text)); }
+.dlg-key { max-width: 600px; max-height: calc(100vh - 32px); overflow-y: auto; }
+.prov-seg { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 16px; }
+.prov-seg button { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; padding: 11px 14px; border-radius: 14px; border: 1.5px solid var(--line); background: var(--surface-2); color: var(--text); cursor: pointer; font: inherit; text-align: left; }
+.prov-seg button:hover { border-color: var(--line-strong); }
+.prov-seg button.on { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 9%, var(--surface)); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 14%, transparent); }
+.prov-seg b { font-size: 14.5px; }
+.prov-seg small { font-size: 12px; color: var(--text-3); }
+.prov-seg button.on small { color: var(--accent-text); }
+.prov-panel .field { margin-bottom: 12px; }
+.prov-panel select { width: 100%; }
+.key-guide { margin-bottom: 14px; font-size: 13.5px; }
+.key-guide summary { cursor: pointer; font-weight: 650; color: var(--accent-text); margin-bottom: 10px; }
 .dlg-top { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
 .dlg-top h3 { margin: 0; }
 .dlg-top h3 svg.i { color: var(--accent); }

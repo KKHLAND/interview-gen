@@ -18,7 +18,7 @@
       </a>
       <div class="topbar-actions">
         <button class="chip chip-safe" id="privacyBtn" type="button"><span data-icon="shield"></span><span class="lbl">개인정보 보호 안내</span></button>
-        <button class="chip chip-key" id="keyBtn" type="button" title="Gemini API 키 설정"><span class="kdot" id="keyDot"></span><span data-icon="key"></span><span id="keyLabel">API 키</span></button>
+        <button class="chip chip-key" id="keyBtn" type="button" title="API 설정"><span class="kdot" id="keyDot"></span><span data-icon="key"></span><span id="keyLabel">API 설정</span></button>
         <button class="icon-btn" id="themeBtn" type="button" aria-label="화면 테마 전환"><span data-icon="moon"></span></button>
       </div>
     </div>
@@ -140,7 +140,7 @@
         <li><b>6개 영역만 추출합니다.</b> 자율·동아리·진로활동, 교과 성적, 세부능력 및 특기사항, 행동특성 및 종합의견 외의 영역(인적·학적사항, 출결, 수상, 자격증, 학교폭력, 봉사, 독서)은 읽지 않습니다.</li>
         <li><b>머리말·꼬리말을 버립니다.</b> 각 페이지 하단의 성명·반·번호·학교명·출력 정보는 좌표 기준으로 제외합니다.</li>
         <li><b>2중 마스킹.</b> 주민번호·전화번호·이메일·주소·학교명 패턴은 브라우저와 서버에서 한 번 더 가립니다.</li>
-        <li><b>저장하지 않습니다.</b> 서버는 요청을 Gemini API에 전달만 하고 기록하지 않습니다. 새로고침하면 모든 결과가 사라집니다.</li>
+        <li><b>저장하지 않습니다.</b> 서버는 요청과 API 키를 선택한 AI 서비스(Gemini 또는 원포트)에 전달만 하고 기록하지 않습니다. 새로고침하면 모든 결과가 사라집니다.</li>
         <li class="warn">Gemini <b>무료 등급</b> API 키를 쓰면 Google이 입력을 서비스 개선에 활용할 수 있습니다. 실제 학생 자료에는 <b>유료(결제) 등급</b> 키를 권장합니다.</li>
       </ul>
       <button class="btn-primary" value="close">확인했습니다</button>
@@ -150,11 +150,20 @@
   <dialog id="keyDlg" class="dlg dlg-key">
     <form method="dialog" id="keyForm">
       <div class="dlg-top">
-        <h3><span data-icon="key"></span>Gemini API 키 설정</h3>
+        <h3><span data-icon="key"></span>API 설정</h3>
         <button class="icon-btn" value="close" aria-label="닫기" formnovalidate><span data-icon="x"></span></button>
       </div>
-      <p class="dlg-lead">이 앱은 Google Gemini로 질문과 답변을 만듭니다. 키는 무료로 1분이면 발급받을 수 있어요.</p>
+      <p class="dlg-lead">질문과 답변을 만들 AI 서비스를 고르세요. 두 서비스의 키를 모두 등록해 두면 여기서 선택만 바꿔 바로 전환할 수 있습니다.</p>
 
+      <div class="prov-seg" role="radiogroup" aria-label="현재 사용할 서비스">
+        <button type="button" role="radio" data-prov="gemini"><b>Google Gemini</b><small id="provGeminiState">키 없음</small></button>
+        <button type="button" role="radio" data-prov="oneport"><b>원포트 (OnePort)</b><small id="provOnePortState">키 없음</small></button>
+      </div>
+
+      <!-- Google Gemini 설정 -->
+      <div class="prov-panel" data-panel="gemini">
+      <details class="key-guide" id="geminiGuide">
+        <summary>Gemini 키 발급 방법 (무료, 1분)</summary>
       <ol class="steps">
         <li>
           <span class="sn">1</span>
@@ -176,14 +185,41 @@
           </div>
         </li>
       </ol>
+      </details>
 
       <div class="field key-field">
-        <label for="keyInput">API 키</label>
+        <label for="keyInput">Gemini API 키</label>
         <div class="key-row">
           <input id="keyInput" type="password" placeholder="AQ.로 시작하는 키를 붙여넣으세요" autocomplete="off" spellcheck="false" />
-          <button class="btn-ghost" type="button" id="keyEye" aria-label="키 보기"><span data-icon="eye"></span></button>
+          <button class="btn-ghost key-eye" type="button" data-eye="keyInput" aria-label="키 보기"><span data-icon="eye"></span></button>
         </div>
         <small class="key-fmt" id="keyFmt"></small>
+      </div>
+      <div class="field key-field">
+        <label for="geminiModel">사용할 모델</label>
+        <select id="geminiModel"><option value="">자동 (기본 모델부터, 실패하면 다음 모델로 전환)</option></select>
+      </div>
+      </div>
+
+      <!-- 원포트(OnePort) 설정 -->
+      <div class="prov-panel" data-panel="oneport" hidden>
+      <div class="field key-field">
+        <label for="opKeyInput">원포트 API 키</label>
+        <div class="key-row">
+          <input id="opKeyInput" type="password" placeholder="sk-so-로 시작하는 키를 붙여넣으세요" autocomplete="off" spellcheck="false" />
+          <button class="btn-ghost key-eye" type="button" data-eye="opKeyInput" aria-label="키 보기"><span data-icon="eye"></span></button>
+        </div>
+        <small class="key-fmt" id="opKeyFmt"></small>
+      </div>
+      <div class="field key-field">
+        <label for="opModel">사용할 모델명</label>
+        <div class="key-row">
+          <input id="opModel" list="opModelList" placeholder="예: gemini-4-hydrogen" autocomplete="off" spellcheck="false" />
+          <button class="btn-ghost" type="button" id="opModelsBtn" title="원포트에서 쓸 수 있는 모델 목록 불러오기" style="width:auto;padding:0 12px"><span data-icon="refresh"></span>목록</button>
+        </div>
+        <datalist id="opModelList"><option value="gemini-4-hydrogen"></option></datalist>
+        <small class="key-fmt" id="opModelFmt">목록에서 고르거나 모델명을 직접 입력하세요.</small>
+      </div>
       </div>
 
       <div class="remember">
@@ -194,7 +230,7 @@
       <div class="test-box" id="testBox" hidden></div>
 
       <div class="dlg-actions">
-        <button class="btn-ghost" type="button" id="keyClear">키 삭제</button>
+        <button class="btn-ghost" type="button" id="keyClear">저장된 키 모두 삭제</button>
         <span class="grow"></span>
         <button class="btn-ghost" type="button" id="keyTest"><span data-icon="zap"></span>연결 테스트</button>
         <button class="btn-primary" type="button" id="keySave">테스트 후 저장</button>
@@ -205,7 +241,8 @@
         <ul>
           <li><b>요금</b> — 무료 등급으로도 사용할 수 있지만 분당·일일 사용량 제한이 있습니다. 한도 초과(429) 오류가 잦으면 <a href="https://ai.google.dev/gemini-api/docs/rate-limits" target="_blank" rel="noopener noreferrer">사용량 한도</a>를 확인하거나 AI Studio에서 결제를 연결하세요. <a href="https://ai.google.dev/gemini-api/docs/pricing" target="_blank" rel="noopener noreferrer">요금 안내</a></li>
           <li><b>학생 자료</b> — 무료 등급은 입력이 Google 서비스 개선에 쓰일 수 있습니다. 실제 학생 생기부에는 <a href="https://ai.google.dev/gemini-api/docs/billing" target="_blank" rel="noopener noreferrer">결제(유료) 등급</a> 키를 권장합니다.</li>
-          <li><b>키 보관</b> — 키는 이 브라우저에만 저장되고, 요청할 때 이 PC의 로컬 서버를 거쳐 Google로만 전달됩니다. 공용 PC에서는 ‘이번 탭에서만 사용’을 고르세요.</li>
+          <li><b>키 보관</b> — 두 키는 이 브라우저에 각각 따로 저장되고, 요청할 때 이 앱의 서버를 거쳐 Google(또는 원포트)로만 전달됩니다. 서버는 키를 저장하지 않고 그 요청에만 씁니다. 공용 PC에서는 ‘이번 탭에서만 사용’을 고르거나, 다 쓴 뒤 ‘저장된 키 모두 삭제’를 누르세요.</li>
+          <li><b>원포트</b> — OpenAI 호환 방식(<code>https://oneport.kr/v1</code>)으로 호출합니다. 브라우저에서 직접 부르면 CORS 오류가 나므로 이 앱의 서버가 대신 전달합니다. 원포트 사용 중에는 ‘대학 정보’ 탭이 웹 검색 없이 모델 지식으로만 정리됩니다.</li>
           <li><b>키가 거부되면</b> — 키가 올바른데도 ‘권한 없음’·‘프로젝트 접근 차단(403)’이 뜨면 학교·회사 계정 제한일 가능성이 큽니다. 학교 계정이 아닌 <b>개인 Google 계정</b>으로 로그인해 새 키를 만들어 보세요. (시크릿 창에서 로그인하면 계정이 섞이지 않습니다.)</li>
           <li><b>키가 새면</b> — <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener noreferrer">AI Studio</a>에서 해당 키를 삭제하고 새로 만드세요.</li>
         </ul>

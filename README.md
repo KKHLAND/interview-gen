@@ -9,14 +9,22 @@ npm install
 npm start                # http://localhost:5178
 ```
 
-브라우저에서 오른쪽 위 **‘API 키 설정’** 버튼을 누르면 발급 안내와 연결 테스트가 나옵니다.
+브라우저에서 오른쪽 위 **‘API 설정’** 버튼을 누르면 사용할 서비스를 고르고 키를 등록할 수 있습니다. 키 없이 분석을 시작하면 이 창이 자동으로 열립니다.
 
+**Google Gemini**
 1. [aistudio.google.com/apikey](https://aistudio.google.com/apikey)에서 Google 계정으로 로그인합니다.
 2. ‘API 키 만들기(Create API key)’를 누릅니다.
-3. 발급된 키(요즘 키는 `AQ.`로 시작하고, 이전 키는 `AIza`로 시작)를 붙여넣고 **테스트 후 저장**을 누릅니다.
+3. 발급된 키(요즘 키는 `AQ.`로 시작하고, 이전 키는 `AIza`로 시작)를 붙여넣고, 필요하면 모델을 고른 뒤 **테스트 후 저장**을 누릅니다.
 
-- 키는 브라우저에만 저장됩니다(‘이 브라우저에 기억’ 또는 ‘이번 탭에서만’ 중 선택). 요청할 때만 로컬 서버를 거쳐 Google로 전달됩니다.
-- 서버 관리자는 `.env`의 `GEMINI_API_KEY`로 공용 키를 넣어 둘 수도 있습니다(`.env.example` 참고). 브라우저에 입력한 키가 있으면 그 키가 우선합니다.
+**원포트 (OnePort)**
+1. 설정 창 위쪽에서 ‘원포트 (OnePort)’를 고릅니다.
+2. 원포트 API 키(`sk-so-…`)를 붙여넣고, 모델명을 고르거나 직접 입력합니다(예: `gemini-4-hydrogen`, ‘목록’ 버튼으로 사용 가능한 모델 불러오기).
+3. **테스트 후 저장**을 누릅니다. 원포트는 OpenAI 호환 API(`https://oneport.kr/v1`)로 호출하며, 브라우저 CORS 오류를 피하려고 이 앱의 서버(`/api/*`)가 대신 전달합니다.
+
+- 두 키는 브라우저에 각각 따로 저장되므로, 서비스 선택만 바꾸면 바로 전환됩니다. 화면 상단 배지에 현재 사용 중인 서비스(‘Gemini 사용 중’/‘원포트 사용 중’)가 표시됩니다.
+- 키는 브라우저에만 저장됩니다(‘이 브라우저에 기억’ 또는 ‘이번 탭에서만’ 중 선택). 서버는 키를 저장하지 않고 그 요청에만 씁니다. 공용 PC에서는 **저장된 키 모두 삭제**를 누르세요.
+- 원포트 사용 중에는 ‘대학 정보’ 탭이 Google 검색 없이 모델 지식으로만 정리됩니다.
+- 서버 관리자는 `.env`의 `GEMINI_API_KEY`·`ONEPORT_API_KEY`로 공용 키를 넣어 둘 수도 있습니다(`.env.example` 참고). 브라우저에 입력한 키가 있으면 그 키가 우선합니다.
 - Node.js 20 이상이 필요합니다. 외부 의존성은 `@google/genai`, `pdfjs-dist` 두 개입니다.
 - `.env`의 `GEMINI_MODEL`을 바꾸면 다른 Gemini 모델을 쓸 수 있습니다.
 
@@ -76,7 +84,7 @@ node test/parse-sample.mjs <생기부.pdf> 학생이름,학교명,담임이름
 ## 구조
 
 ```
-server.mjs          정적 파일 + Gemini 프록시 (/api/review, /api/questions[스트리밍], /api/question, /api/feedback, /api/university)
+server.mjs          정적 파일 + Gemini/원포트 프록시 (/api/review, /api/questions[스트리밍], /api/question, /api/feedback, /api/university)
 public/parser.js    좌표 기반 생기부 파서 (브라우저/Node 공용)
 public/formats.js   추출 데이터 ↔ MD·JSON·엑셀 변환 (브라우저/Node 공용)
 public/exporters.js 결과물 → 인쇄 HTML·TXT·docx·hwpx (zip 직접 생성)
