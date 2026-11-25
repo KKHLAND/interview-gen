@@ -7,7 +7,7 @@ import { fileURLToPath } from "node:url";
 import { handleApi, MODEL, hasServerKey } from "./lib/api.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
-const PORT = Number(process.env.PORT || 5178);
+const PORT = Number(process.env.PORT || 3000);
 const PUBLIC = path.join(here, "public");
 const MIME = { ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".mjs": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8", ".svg": "image/svg+xml", ".png": "image/png", ".ico": "image/x-icon", ".json": "application/json" };
 // npm run build 없이도 로컬에서 pdf.js를 쓸 수 있도록 node_modules에서 바로 제공
@@ -32,6 +32,6 @@ const server = http.createServer((req, res) => {
   });
 });
 
-server.listen(PORT, "127.0.0.1", () => {
-  console.log(`생기부 맞춤 면접 Lab → http://localhost:${PORT}  (model: ${MODEL}${hasServerKey ? ", 서버 키 사용" : ", 브라우저에서 API 키 설정 필요"})`);
+server.listen(PORT, "0.0.0.0", () => {
+  console.log(`생기부 맞춤 면접 Lab → http://0.0.0.0:${PORT}  (model: ${MODEL}${hasServerKey ? ", 서버 키 사용" : ", 브라우저에서 API 키 설정 필요"})`);
 });

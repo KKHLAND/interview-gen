@@ -1,57 +1,7 @@
 import * as pdfjsLib from "/vendor/pdf.min.mjs";
 import { parseSaenggibu, recordToText } from "/parser.js";
-import { makeOcr } from "/ocr.js";
-import { toPrintHtml, toText, toDocx, toHwpx } from "/exporters.js";
-import { recordCount, recordToJSON, jsonToRecord, recordToMarkdown, markdownToRecord, recordToWorkbook, workbookToRecord } from "/formats.js";
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = "/vendor/pdf.worker.min.mjs";
-
-// 엑셀 처리(SheetJS)는 엑셀 파일을 다룰 때만 불러온다
-const XLSX_URLS = ["https://cdn.sheetjs.com/xlsx-0.20.3/package/xlsx.mjs", "https://cdn.jsdelivr.net/npm/xlsx@0.18.5/xlsx.mjs"];
-let xlsxLib = null;
-async function loadXLSX() {
-  if (xlsxLib) return xlsxLib;
-  for (const u of XLSX_URLS) {
-    try { xlsxLib = await import(u); return xlsxLib; } catch (e) { console.warn("SheetJS load failed", u, e); }
-  }
-  throw new Error("엑셀 처리 모듈을 불러오지 못했습니다. 인터넷 연결을 확인하세요.");
-}
-
-// 스캔 PDF 글자 인식(tesseract.js)도 스캔 페이지가 있을 때만 불러온다. 프로그램·한국어 모델만 내려받고, PDF 이미지는 이 브라우저 밖으로 나가지 않는다.
-const TESSERACT_URL = "https://cdn.jsdelivr.net/npm/tesseract.js@6.0.1/dist/tesseract.esm.min.js";
-function pdfOcr() {
-  let worker = null;
-  const getWorker = async () => {
-    if (worker) return worker;
-    let T;
-    try { T = await import(TESSERACT_URL); } catch { throw new Error("스캔 PDF 글자 인식 모듈을 불러오지 못했습니다. 인터넷 연결을 확인하세요."); }
-    worker = await (T.default || T).createWorker("kor");
-    return worker;
-  };
-  const createCanvas = (w, h) => Object.assign(document.createElement("canvas"), { width: w, height: h });
-  return { ocr: makeOcr(getWorker, { createCanvas }), done: () => worker?.terminate() };
-}
-
-const FILE_KINDS = {
-  pdf: { re: /\.pdf$/i, label: "PDF" },
-  xlsx: { re: /\.(xlsx|xlsm|xls)$/i, label: "엑셀" },
-  csv: { re: /\.csv$/i, label: "CSV" },
-  md: { re: /\.(md|markdown|txt)$/i, label: "MD" },
-  json: { re: /\.json$/i, label: "JSON" },
-};
-function fileKind(file) {
-  for (const [k, v] of Object.entries(FILE_KINDS)) if (v.re.test(file.name)) return k;
-  if (file.type === "application/pdf") return "pdf";
-  if (file.type === "application/json") return "json";
-  if (/spreadsheet|excel/.test(file.type)) return "xlsx";
-  if (file.type === "text/markdown") return "md";
-  return null;
-}
-// UTF-8이 아니면(엑셀에서 저장한 CSV 등) EUC-KR로 다시 읽는다
-function decodeText(buf) {
-  try { return new TextDecoder("utf-8", { fatal: true }).decode(buf).replace(/^﻿/, ""); }
-  catch { return new TextDecoder("euc-kr").decode(buf); }
-}
 
 // ---------------- 상수 ----------------
 const COMPETENCIES = ["학업역량", "탐구역량", "진로·전공역량", "자기주도성", "창의·비판적 사고", "협력·공동체", "의사소통", "성찰·성장"];
@@ -71,7 +21,6 @@ const S = {
   uni: null, uniState: "idle", uniError: "",
   practice: null,
   tab: "data",
-  edit: { fmt: "md", draft: null }, // 파일로 저장·편집 카드 (draft: 사용자가 고친 내용, null이면 레코드에서 새로 생성)
 };
 
 // ---------------- 유틸 ----------------
@@ -144,40 +93,130 @@ async function api(path, body) {
   return data;
 }
 
-// ---------------- Gemini API 키 ----------------
-// 키는 이 브라우저(localStorage 또는 sessionStorage)에만 두고, 요청마다 로컬 서버로 헤더 전달한다.
-const KEY_STORE = "gemini_api_key";
+// ---------------- AI API 설정 (Google Gemini & 원포트 OnePort) ----------------
+// 두 서비스의 키와 모델은 브라우저(localStorage 또는 sessionStorage)에 각각 따로 저장되며,
+// 요청 시 백엔드 프록시 헤더로만 전달된다. 서버는 사용자 키를 저장·로그하지 않는다.
+const STORE = {
+  provider: "ai_provider",
+  geminiKey: "gemini_api_key",
+  geminiModel: "gemini_model",
+  oneportKey: "oneport_api_key",
+  oneportModel: "oneport_model",
+  keep: "ai_key_keep",
+};
+const GEMINI_PRESETS = ["gemini-4-hydrogen", "gemini-4-argon", "gemini-4-carbon", "gemini-3.1-flash-lite"];
+let defaultModel = "gemini-4-hydrogen";
 let serverHasKey = false;
+let serverHasOneportKey = false;
 let keyState = "none"; // none | unknown | ok | bad
-function getKey() {
-  try { return sessionStorage.getItem(KEY_STORE) || localStorage.getItem(KEY_STORE) || ""; } catch { return ""; }
+let dialogProvider = "gemini";
+let lastVerifiedSig = "";
+let clearArmTimer = null;
+
+function readStore(k) {
+  try { return sessionStorage.getItem(k) || localStorage.getItem(k) || ""; } catch { return ""; }
 }
-function storeKey(k, keep) {
+function writeStore(k, val, keep = "local") {
   try {
-    localStorage.removeItem(KEY_STORE); sessionStorage.removeItem(KEY_STORE);
-    if (k) (keep === "session" ? sessionStorage : localStorage).setItem(KEY_STORE, k);
+    localStorage.removeItem(k);
+    sessionStorage.removeItem(k);
+    if (val) (keep === "session" ? sessionStorage : localStorage).setItem(k, val);
   } catch {}
 }
-function authHeaders() { const k = getKey(); return k ? { "x-gemini-key": k } : {}; }
-function hasAnyKey() { return !!getKey() || serverHasKey; }
-const maskKey = (k) => (k.length > 12 ? `${k.slice(0, 5)}…${k.slice(-4)}` : "••••");
+function getKeepMode() {
+  try {
+    if (sessionStorage.getItem(STORE.keep) === "session" || sessionStorage.getItem(STORE.geminiKey) || sessionStorage.getItem(STORE.oneportKey)) return "session";
+    if (localStorage.getItem(STORE.keep) === "session") return "session";
+  } catch {}
+  return "local";
+}
+
+function getAiConfig() {
+  const provider = readStore(STORE.provider) === "oneport" ? "oneport" : "gemini";
+  const geminiKey = readStore(STORE.geminiKey);
+  const geminiModel = readStore(STORE.geminiModel) || defaultModel;
+  const oneportKey = readStore(STORE.oneportKey);
+  const oneportModel = readStore(STORE.oneportModel) || defaultModel;
+  return {
+    provider,
+    geminiKey,
+    geminiModel,
+    oneportKey,
+    oneportModel,
+    activeKey: provider === "oneport" ? oneportKey : geminiKey,
+    activeModel: provider === "oneport" ? oneportModel : geminiModel,
+    keep: getKeepMode(),
+  };
+}
+
+function providerName(p) { return p === "oneport" ? "원포트(OnePort)" : "Google Gemini"; }
+function providerShort(p) { return p === "oneport" ? "원포트" : "Gemini"; }
+
+function authHeaders() {
+  const cfg = getAiConfig();
+  const h = { "x-ai-provider": cfg.provider, "x-ai-model": cfg.activeModel };
+  if (cfg.provider === "oneport") {
+    if (cfg.oneportKey) h["x-oneport-key"] = cfg.oneportKey;
+  } else if (cfg.geminiKey) {
+    h["x-gemini-key"] = cfg.geminiKey;
+  }
+  return h;
+}
+
+function hasAnyKey() {
+  const cfg = getAiConfig();
+  return cfg.provider === "oneport"
+    ? !!(cfg.oneportKey || serverHasOneportKey)
+    : !!(cfg.geminiKey || serverHasKey);
+}
+
+const maskKey = (k) => (k.length > 12 ? `${k.slice(0, 6)}…${k.slice(-4)}` : "••••");
 
 function setKeyState(s) {
   keyState = s;
-  const dot = $("#keyDot"), label = $("#keyLabel");
+  const cfg = getAiConfig();
+  const btn = $("#keyBtn"), dot = $("#keyDot"), label = $("#keyLabel"), mtag = $("#keyModelTag");
+  const short = providerShort(cfg.provider);
   dot.className = "kdot" + (s === "ok" ? " ok" : s === "unknown" ? " wait" : "");
-  label.textContent = s === "ok" ? "Gemini 연결됨" : s === "bad" ? "API 키 확인 필요" : s === "unknown" ? "API 키" : "API 키 설정";
-  $("#keyBtn").title = s === "ok" ? "Gemini API 연결 정상 · 클릭해서 키 변경" : "Gemini API 키 설정";
+  btn.classList.toggle("is-gemini", s !== "none" && cfg.provider === "gemini");
+  btn.classList.toggle("is-oneport", s !== "none" && cfg.provider === "oneport");
+
+  if (s === "ok") label.textContent = `${short} 사용 중`;
+  else if (s === "unknown") label.textContent = `${short} 연결 중`;
+  else if (s === "bad") label.textContent = `${short} 키 확인 필요`;
+  else label.textContent = "API 설정";
+
+  if (mtag) {
+    mtag.hidden = s === "none";
+    mtag.textContent = cfg.activeModel;
+  }
+  btn.dataset.provider = cfg.provider;
+  btn.dataset.model = cfg.activeModel;
+  btn.title = s === "ok"
+    ? `${providerName(cfg.provider)} (${cfg.activeModel}) 연결됨 · 클릭해서 API 설정 변경`
+    : "API 설정 (Google Gemini / 원포트)";
+
   const hint = $("#runHint");
-  if (hint) hint.innerHTML = hasAnyKey() ? "생기부 리뷰와 맞춤 면접 질문을 동시에 만듭니다." : `먼저 <a href="#" id="hintKey">Gemini API 키를 설정</a>하세요.`;
-  $("#hintKey")?.addEventListener("click", (e) => { e.preventDefault(); openKeyDialog(); });
+  if (hint) {
+    hint.innerHTML = hasAnyKey()
+      ? `${esc(providerShort(cfg.provider))} · <code>${esc(cfg.activeModel)}</code> 모델로 리뷰와 질문을 동시에 만듭니다.`
+      : `먼저 <a href="#" id="hintKey">API 설정에서 키를 입력</a>하세요.`;
+    $("#hintKey")?.addEventListener("click", (e) => { e.preventDefault(); openKeyDialog(); });
+  }
+  const sendNote = $("#sendProviderNote");
+  if (sendNote) sendNote.textContent = providerName(cfg.provider);
 }
 
-function keyFormat(k) {
+function formatKeyHint(provider, k) {
   if (!k) return ["", ""];
   if (/\s/.test(k)) return ["warn", "키 중간에 공백이나 줄바꿈이 있습니다. 다시 복사해 보세요."];
+  if (provider === "oneport") {
+    if (k.startsWith("sk-so-")) return ["ok", "✓ 원포트(OnePort) API 키 형식(sk-so-)입니다."];
+    if (k.startsWith("sk-")) return ["ok", "✓ OpenAI 호환 API 키 형식(sk-)입니다."];
+    return ["warn", "원포트 키는 보통 <code>sk-so-</code>로 시작합니다. 맞는 키인지 확인하세요."];
+  }
   if (k.startsWith("AQ.")) return ["ok", "✓ 새 형식(AQ.) Gemini API 키입니다."];
-  if (k.startsWith("AIza")) return ["ok", "✓ 이전 형식(AIza) API 키입니다. 그대로 사용할 수 있습니다."];
+  if (k.startsWith("AIza")) return ["ok", "✓ 이전 형식(AIza) Gemini API 키입니다. 그대로 사용할 수 있습니다."];
   return ["warn", "Gemini 키는 보통 <code>AQ.</code> 또는 <code>AIza</code>로 시작합니다. 맞는 키인지 확인하세요."];
 }
 
@@ -188,88 +227,281 @@ function showTest(kind, title, sub) {
   box.innerHTML = `${kind === "run" ? '<span class="spin"></span>' : icon(kind === "ok" ? "check" : "alert")}<div><b>${title}</b>${sub ? `<p>${sub}</p>` : ""}</div>`;
 }
 
-async function testKey(k) {
-  showTest("run", "연결 테스트 중…", "Gemini에 짧은 요청을 보내 키와 모델을 확인합니다.");
+function readDialogDraft() {
+  const geminiKey = $("#geminiKeyInput").value.trim();
+  const selModel = $("#geminiModelSelect").value;
+  const geminiModel = (selModel === "__custom__" ? $("#geminiModelCustom").value.trim() : selModel) || defaultModel;
+  const oneportKey = $("#oneportKeyInput").value.trim();
+  const oneportModel = $("#oneportModelInput").value.trim() || defaultModel;
+  const keep = $('input[name="keep"]:checked', $("#keyDlg"))?.value || "local";
+  return {
+    provider: dialogProvider,
+    geminiKey,
+    geminiModel,
+    oneportKey,
+    oneportModel,
+    activeKey: dialogProvider === "oneport" ? oneportKey : geminiKey,
+    activeModel: dialogProvider === "oneport" ? oneportModel : geminiModel,
+    keep,
+  };
+}
+
+function draftSig(d) {
+  return `${d.provider}|${d.activeModel}|${d.activeKey}`;
+}
+
+function updateSavedBadges() {
+  const gHas = !!($("#geminiKeyInput").value.trim() || serverHasKey);
+  const oHas = !!($("#oneportKeyInput").value.trim() || serverHasOneportKey);
+  $("#geminiSavedBadge").hidden = !gHas;
+  $("#oneportSavedBadge").hidden = !oHas;
+}
+
+function syncOneportChips() {
+  const val = $("#oneportModelInput").value.trim();
+  $$("#oneportModelChips button").forEach((b) => b.classList.toggle("on", b.dataset.model === val));
+}
+
+function updateAllFmt() {
+  const [gc, gm] = formatKeyHint("gemini", $("#geminiKeyInput").value.trim());
+  const gEl = $("#geminiKeyFmt");
+  gEl.className = "key-fmt " + gc;
+  gEl.innerHTML = gm;
+
+  const [oc, om] = formatKeyHint("oneport", $("#oneportKeyInput").value.trim());
+  const oEl = $("#oneportKeyFmt");
+  oEl.className = "key-fmt " + oc;
+  oEl.innerHTML = om;
+  updateSavedBadges();
+}
+
+function switchDialogProvider(p) {
+  dialogProvider = p === "oneport" ? "oneport" : "gemini";
+  $$("#providerSwitch button").forEach((b) => {
+    const on = b.dataset.provider === dialogProvider;
+    b.classList.toggle("on", on);
+    b.setAttribute("aria-selected", String(on));
+  });
+  $("#pane-gemini").hidden = dialogProvider !== "gemini";
+  $("#pane-oneport").hidden = dialogProvider !== "oneport";
+  $("#testBox").hidden = true;
+}
+
+async function testProviderKey({ provider, key, model }) {
+  const pLabel = providerName(provider);
+  showTest("run", `${pLabel} 연결 테스트 중…`, `${esc(model)} 모델로 짧은 요청을 보내 키와 연결 상태를 확인합니다.`);
   try {
-    const res = await fetch("/api/test-key", { method: "POST", headers: { "Content-Type": "application/json", ...(k ? {} : authHeaders()) }, body: JSON.stringify({ key: k }) });
+    const res = await fetch("/api/test-key", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ provider, key, model }),
+    });
     const d = await res.json().catch(() => ({}));
     if (!res.ok) throw new Error(d.error || `연결 실패 (${res.status})`);
-    showTest("ok", "연결 성공! 바로 사용할 수 있습니다.", `모델 <b style="display:inline">${esc(d.modelVersion)}</b> · 응답 ${(d.ms / 1000).toFixed(1)}초${d.source === "server" ? " · 서버(.env) 키 사용" : ""}`);
+    showTest(
+      "ok",
+      `${pLabel} 연결 성공! 바로 사용할 수 있습니다.`,
+      `모델 <b style="display:inline">${esc(d.modelVersion || model)}</b> · 응답 ${(d.ms / 1000).toFixed(1)}초${d.source === "server" ? " · 서버(.env) 키 사용" : ""}`,
+    );
     return true;
   } catch (e) {
-    const tip = /한도/.test(e.message) ? "무료 등급 한도일 수 있습니다. 1분 뒤 다시 시도하거나 결제를 연결하세요."
-      : /접근을 차단/.test(e.message) ? "키를 다시 붙여넣어도 해결되지 않습니다. 학교 계정이 아닌 개인 Google 계정(시크릿 창에서 로그인 권장)으로 새 키를 만들어 시도해 보세요."
-      : /권한이 없습니다/.test(e.message) ? "키를 제대로 붙여넣었는데도 이 오류가 나면, 학교 계정이 아닌 개인 Google 계정으로 새 키를 만들어 시도해 보세요."
-      : /키가 올바르지/.test(e.message) ? "AI Studio에서 키를 다시 복사해 붙여넣어 보세요. 삭제된 키는 사용할 수 없습니다. 학교 계정 키라면 개인 계정 키로도 시도해 보세요."
-      : /Failed to fetch|NetworkError/i.test(e.message) ? "로컬 서버(npm start)가 실행 중인지 확인하세요." : "";
+    const tip = /한도/.test(e.message) ? "사용량 한도일 수 있습니다. 잠시 후 다시 시도하거나 요금제를 확인하세요."
+      : /잔액|크레딧/.test(e.message) ? "원포트 대시보드에서 크레딧 잔액을 확인해 보세요."
+      : /키가 올바르지/.test(e.message) ? (provider === "oneport" ? "원포트에서 발급받은 API 키(sk-so-...)를 다시 복사해 붙여넣어 보세요." : "AI Studio에서 키를 다시 복사해 붙여넣어 보세요.")
+      : /Failed to fetch|NetworkError/i.test(e.message) ? "로컬 서버가 실행 중인지 확인하세요." : "";
     showTest("bad", esc(e.message), tip);
     return false;
   }
 }
 
+function resetClearBtn() {
+  clearTimeout(clearArmTimer);
+  clearArmTimer = null;
+  const b = $("#keyClearAll");
+  if (b) { delete b.dataset.armed; b.textContent = "저장된 키 모두 삭제"; }
+}
+
 function openKeyDialog() {
   const dlg = $("#keyDlg");
-  const k = getKey();
-  const input = $("#keyInput");
-  input.value = k;
-  input.type = "password";
-  let keep = "local";
-  try { if (sessionStorage.getItem(KEY_STORE)) keep = "session"; } catch {}
-  $$('input[name="keep"]', dlg).forEach((r) => (r.checked = r.value === keep));
-  $("#testBox").hidden = true;
-  if (keyState === "ok") showTest("ok", "현재 연결되어 있습니다.", k ? `저장된 키 ${esc(maskKey(k))}` : "서버(.env) 키 사용 중");
-  else if (!k && serverHasKey) showTest("ok", "서버(.env)에 키가 설정되어 있습니다.", "따로 입력하지 않아도 됩니다. 다른 키를 쓰려면 아래에 입력하세요.");
-  updateFmt();
+  const cfg = getAiConfig();
+  lastVerifiedSig = "";
+  resetClearBtn();
+
+  const gInput = $("#geminiKeyInput");
+  const oInput = $("#oneportKeyInput");
+  gInput.value = cfg.geminiKey;
+  gInput.type = "password";
+  $("#geminiKeyEye").innerHTML = icon("eye");
+  oInput.value = cfg.oneportKey;
+  oInput.type = "password";
+  $("#oneportKeyEye").innerHTML = icon("eye");
+
+  // Gemini 모델 선택 초기화
+  const gSel = $("#geminiModelSelect");
+  const gCustom = $("#geminiModelCustom");
+  if (GEMINI_PRESETS.includes(cfg.geminiModel)) {
+    gSel.value = cfg.geminiModel;
+    gCustom.hidden = true;
+    gCustom.value = "";
+  } else {
+    gSel.value = "__custom__";
+    gCustom.hidden = false;
+    gCustom.value = cfg.geminiModel;
+  }
+
+  // 원포트 모델 입력 초기화
+  $("#oneportModelInput").value = cfg.oneportModel;
+  syncOneportChips();
+
+  $$('input[name="keep"]', dlg).forEach((r) => (r.checked = r.value === cfg.keep));
+  switchDialogProvider(cfg.provider);
+  updateAllFmt();
+
+  if (keyState === "ok") {
+    showTest("ok", `현재 ${providerName(cfg.provider)}에 연결되어 있습니다.`, cfg.activeKey ? `저장된 키 ${esc(maskKey(cfg.activeKey))} · 모델 ${esc(cfg.activeModel)}` : `서버(.env) 키 사용 중 · 모델 ${esc(cfg.activeModel)}`);
+  } else if (cfg.provider === "gemini" && !cfg.geminiKey && serverHasKey) {
+    showTest("ok", "서버(.env)에 Gemini 키가 설정되어 있습니다.", "따로 입력하지 않아도 됩니다. 다른 키나 원포트를 쓰려면 아래에서 설정하세요.");
+  }
+
   if (!dlg.open) dlg.showModal();
-  setTimeout(() => input.focus(), 50);
-}
-function updateFmt() {
-  const [cls, msg] = keyFormat($("#keyInput").value.trim());
-  const el = $("#keyFmt");
-  el.className = "key-fmt " + cls;
-  el.innerHTML = msg;
+  setTimeout(() => (cfg.provider === "oneport" ? oInput : gInput).focus(), 50);
 }
 
 function initKeyDialog() {
-  const input = $("#keyInput");
+  const gInput = $("#geminiKeyInput");
+  const oInput = $("#oneportKeyInput");
+  const gSel = $("#geminiModelSelect");
+  const gCustom = $("#geminiModelCustom");
+  const oModel = $("#oneportModelInput");
+
   $("#keyBtn").onclick = openKeyDialog;
-  input.oninput = updateFmt;
-  input.addEventListener("paste", () => setTimeout(() => { input.value = input.value.trim(); updateFmt(); }, 0));
-  input.onkeydown = (e) => { if (e.key === "Enter") { e.preventDefault(); $("#keySave").click(); } };
-  $("#keyEye").onclick = () => { input.type = input.type === "password" ? "text" : "password"; $("#keyEye").innerHTML = icon(input.type === "password" ? "eye" : "lock"); };
+
+  // 서비스 선택 탭 전환 (입력 중인 다른 쪽 키는 그대로 유지)
+  $("#providerSwitch").onclick = (e) => {
+    const b = e.target.closest("button[data-provider]");
+    if (!b) return;
+    switchDialogProvider(b.dataset.provider);
+  };
+
+  // 키 입력 및 보기/숨기기
+  [gInput, oInput].forEach((inp) => {
+    inp.oninput = () => { lastVerifiedSig = ""; updateAllFmt(); };
+    inp.addEventListener("paste", () => setTimeout(() => { inp.value = inp.value.trim(); lastVerifiedSig = ""; updateAllFmt(); }, 0));
+    inp.onkeydown = (e) => { if (e.key === "Enter") { e.preventDefault(); $("#keySave").click(); } };
+  });
+
+  $("#geminiKeyEye").onclick = () => {
+    gInput.type = gInput.type === "password" ? "text" : "password";
+    $("#geminiKeyEye").innerHTML = icon(gInput.type === "password" ? "eye" : "lock");
+  };
+  $("#oneportKeyEye").onclick = () => {
+    oInput.type = oInput.type === "password" ? "text" : "password";
+    $("#oneportKeyEye").innerHTML = icon(oInput.type === "password" ? "eye" : "lock");
+  };
+
+  // Gemini 모델 드롭다운
+  gSel.onchange = () => {
+    lastVerifiedSig = "";
+    const isCustom = gSel.value === "__custom__";
+    gCustom.hidden = !isCustom;
+    if (isCustom) gCustom.focus();
+  };
+  gCustom.oninput = () => { lastVerifiedSig = ""; };
+
+  // 원포트 모델 입력 + 자주 쓰는 모델 칩
+  oModel.oninput = () => { lastVerifiedSig = ""; syncOneportChips(); };
+  oModel.onkeydown = (e) => { if (e.key === "Enter") { e.preventDefault(); $("#keySave").click(); } };
+  $("#oneportModelChips").onclick = (e) => {
+    const b = e.target.closest("button[data-model]");
+    if (!b) return;
+    oModel.value = b.dataset.model;
+    lastVerifiedSig = "";
+    syncOneportChips();
+  };
+
+  // 연결 테스트
   $("#keyTest").onclick = async () => {
-    const k = input.value.trim();
-    if (!k && !serverHasKey) { showTest("bad", "키를 먼저 붙여넣으세요.", "1~3단계를 따라 AI Studio에서 키를 만들 수 있습니다."); return input.focus(); }
+    const d = readDialogDraft();
+    const hasKeyForTab = d.provider === "oneport" ? !!(d.oneportKey || serverHasOneportKey) : !!(d.geminiKey || serverHasKey);
+    if (!hasKeyForTab) {
+      showTest("bad", `${providerName(d.provider)} API 키를 먼저 입력하세요.`, "");
+      return (d.provider === "oneport" ? oInput : gInput).focus();
+    }
     $("#keyTest").disabled = true;
-    await testKey(k);
+    const ok = await testProviderKey({ provider: d.provider, key: d.activeKey, model: d.activeModel });
+    if (ok) lastVerifiedSig = draftSig(d);
     $("#keyTest").disabled = false;
   };
+
+  // 저장 및 적용 (두 서비스 키·모델 각각 저장 + 선택한 서비스 활성화)
   $("#keySave").onclick = async () => {
-    const k = input.value.trim();
-    if (!k) {
-      if (serverHasKey) { storeKey(""); $("#keyDlg").close(); setKeyState("unknown"); return toast("서버(.env) 키를 사용합니다."); }
-      showTest("bad", "키를 먼저 붙여넣으세요.", "");
-      return input.focus();
+    const d = readDialogDraft();
+    const hasKeyForTab = d.provider === "oneport" ? !!(d.oneportKey || serverHasOneportKey) : !!(d.geminiKey || serverHasKey);
+    if (!hasKeyForTab) {
+      showTest("bad", `${providerName(d.provider)} API 키를 입력해야 사용할 수 있습니다.`, "다른 서비스를 쓰려면 위 탭에서 서비스를 전환하세요.");
+      return (d.provider === "oneport" ? oInput : gInput).focus();
     }
+
+    // 두 서비스 키와 모델, 활성 서비스, 보관 방식을 각각 분리 저장
+    writeStore(STORE.keep, d.keep, d.keep);
+    writeStore(STORE.provider, d.provider, d.keep);
+    writeStore(STORE.geminiKey, d.geminiKey, d.keep);
+    writeStore(STORE.geminiModel, d.geminiModel, d.keep);
+    writeStore(STORE.oneportKey, d.oneportKey, d.keep);
+    writeStore(STORE.oneportModel, d.oneportModel, d.keep);
+
+    const alreadyVerified = lastVerifiedSig === draftSig(d);
+    if (alreadyVerified) {
+      setKeyState("ok");
+      $("#keyDlg").close();
+      toast(`${providerName(d.provider)} (${d.activeModel})로 전환했습니다.`);
+      return;
+    }
+
     const btn = $("#keySave");
     btn.disabled = true; btn.textContent = "확인 중…";
-    const ok = await testKey(k);
-    btn.disabled = false; btn.textContent = "테스트 후 저장";
-    if (!ok) return;
-    storeKey(k, $('input[name="keep"]:checked').value);
+    const ok = await testProviderKey({ provider: d.provider, key: d.activeKey, model: d.activeModel });
+    btn.disabled = false; btn.textContent = "저장 및 적용";
+    if (!ok) {
+      setKeyState("bad");
+      return;
+    }
+    lastVerifiedSig = draftSig(d);
     setKeyState("ok");
-    setTimeout(() => $("#keyDlg").close(), 700);
-    toast("API 키를 저장했습니다. 이제 AI 분석을 시작할 수 있어요.");
+    setTimeout(() => $("#keyDlg").close(), 550);
+    toast(`${providerName(d.provider)} (${d.activeModel}) 설정을 저장했습니다.`);
   };
-  $("#keyClear").onclick = () => {
-    if (!getKey() && !input.value) return;
-    if (!confirm("이 브라우저에 저장된 API 키를 삭제할까요?")) return;
-    storeKey("");
-    input.value = "";
-    updateFmt();
+
+  // 공용 PC 안전: 저장된 키 모두 삭제 (2단계 클릭 확인)
+  $("#keyClearAll").onclick = () => {
+    const btn = $("#keyClearAll");
+    const cfg = getAiConfig();
+    if (!cfg.geminiKey && !cfg.oneportKey && !gInput.value && !oInput.value) {
+      return toast("저장된 API 키가 없습니다.");
+    }
+    if (!btn.dataset.armed) {
+      btn.dataset.armed = "1";
+      btn.textContent = "정말 모두 삭제할까요? (다시 클릭)";
+      clearArmTimer = setTimeout(resetClearBtn, 3800);
+      return;
+    }
+    resetClearBtn();
+    Object.values(STORE).forEach((k) => {
+      try { localStorage.removeItem(k); sessionStorage.removeItem(k); } catch {}
+    });
+    gInput.value = "";
+    oInput.value = "";
+    gSel.value = GEMINI_PRESETS.includes(defaultModel) ? defaultModel : "__custom__";
+    gCustom.hidden = gSel.value !== "__custom__";
+    gCustom.value = "";
+    oModel.value = defaultModel;
+    syncOneportChips();
+    switchDialogProvider("gemini");
+    updateAllFmt();
     $("#testBox").hidden = true;
+    lastVerifiedSig = "";
     setKeyState(serverHasKey ? "unknown" : "none");
-    toast("API 키를 삭제했습니다.");
+    toast("브라우저에 저장된 모든 API 키를 삭제했습니다.");
   };
 }
 
@@ -314,34 +546,18 @@ function initUpload() {
 async function handleFile(file) {
   const st = $("#dzStatus");
   st.hidden = false; st.className = "dz-status";
-  const kind = fileKind(file);
-  if (!kind) { st.textContent = "PDF, 엑셀(xlsx·xls·csv), MD, JSON 파일만 올릴 수 있습니다."; st.classList.add("err"); return; }
-  if (file.size > 30 * 1024 * 1024) { st.textContent = "30MB 이하 파일만 올릴 수 있습니다."; st.classList.add("err"); return; }
-  st.textContent = kind === "pdf" ? "브라우저에서 6개 영역만 추출하는 중…" : `${FILE_KINDS[kind].label} 파일을 읽는 중…`;
+  if (!/\.pdf$/i.test(file.name) && file.type !== "application/pdf") { st.textContent = "PDF 파일만 올릴 수 있습니다."; st.classList.add("err"); return; }
+  st.textContent = "브라우저에서 6개 영역만 추출하는 중…";
   try {
     const buf = new Uint8Array(await file.arrayBuffer());
-    let record;
-    if (kind === "pdf") {
-      const { ocr, done } = pdfOcr();
-      try {
-        record = await parseSaenggibu(pdfjsLib, buf, {
-          ocr,
-          onProgress: (p) => { if (p.ocr) st.textContent = `스캔 PDF 글자 인식 중… ${p.page}/${p.pages}쪽 (처음에는 한국어 인식 모델을 내려받느라 더 걸립니다)`; },
-        });
-      } finally { await done(); }
-      record.meta.source = "pdf";
-      if (!recordCount(record) && !record.rawText?.trim()) throw new Error("생기부 형식을 인식하지 못했습니다. NEIS에서 출력한 학교생활기록부 또는 개인별 대입전형자료 PDF인지 확인하세요.");
-    } else if (kind === "json") {
-      record = jsonToRecord(decodeText(buf), "json");
-    } else if (kind === "md") {
-      record = markdownToRecord(decodeText(buf), "md");
-    } else {
-      const XLSX = await loadXLSX();
-      const wb = kind === "csv" ? XLSX.read(decodeText(buf), { type: "string" }) : XLSX.read(buf, { type: "array" });
-      record = workbookToRecord(XLSX, wb, kind);
-    }
-    if (!recordCount(record) && !record.rawText?.trim()) throw new Error("파일에서 읽을 내용이 없습니다.");
-    loadRecord(record);
+    const record = await parseSaenggibu(pdfjsLib, buf);
+    const n = record.creative.length + record.grades.length + record.seteuk.length + record.behavior.length;
+    if (!n) throw new Error("생기부 형식을 인식하지 못했습니다. NEIS에서 출력한 학교생활기록부 PDF인지 확인하세요.");
+    S.record = record;
+    S.recordText = recordToText(record);
+    Object.assign(S, { review: null, reviewState: "idle", questions: [], qState: "idle", uni: null, uniState: "idle", practice: null });
+    // 파일명에는 학생 이름이 들어가는 경우가 많아 표시하지 않는다
+    $("#fileMeta").textContent = `${record.meta.pages}쪽 · 6개 영역 추출 완료`;
     $("#landing").hidden = true;
     $("#workspace").hidden = false;
     $("#fileInput").value = "";
@@ -351,23 +567,9 @@ async function handleFile(file) {
     window.scrollTo({ top: 0 });
   } catch (e) {
     console.error(e);
-    st.textContent = e.message || "파일을 읽지 못했습니다.";
+    st.textContent = e.message || "PDF를 읽지 못했습니다.";
     st.classList.add("err");
   }
-}
-
-const SOURCE_LABEL = { pdf: "PDF", json: "JSON", md: "MD", xlsx: "엑셀", csv: "CSV", text: "텍스트" };
-// 새 레코드를 상태에 반영 (업로드·편집 적용 공용)
-function loadRecord(record, { keepResults = false } = {}) {
-  S.record = record;
-  S.recordText = recordToText(record);
-  S.edit = { fmt: S.edit?.fmt || "md", draft: null };
-  if (!keepResults) Object.assign(S, { review: null, reviewState: "idle", questions: [], qState: "idle", uni: null, uniState: "idle", practice: null });
-  // 파일명에는 학생 이름이 들어가는 경우가 많아 표시하지 않는다
-  const src = SOURCE_LABEL[record.meta.source] || "파일";
-  $("#fileMeta").textContent = recordCount(record)
-    ? `${src}${record.meta.pages ? ` ${record.meta.pages}쪽` : ""} · 6개 영역 ${record.meta.source === "pdf" ? "추출" : "불러오기"} 완료`
-    : `${src} · 자유 텍스트로 불러옴`;
 }
 
 function guessMajor(record) {
@@ -409,7 +611,7 @@ function syncRunBtn() {
 
 async function runAll() {
   if (!S.recordText.trim()) return toast("전송할 생기부 데이터가 없습니다.", true);
-  if (!hasAnyKey()) { toast("먼저 Gemini API 키를 설정하세요."); return openKeyDialog(); }
+  if (!hasAnyKey()) { toast("먼저 API 설정에서 키를 입력하세요."); return openKeyDialog(); }
   if (S.questions.length && !confirm("기존 질문을 새로 생성한 질문으로 바꿉니다. 계속할까요?")) return;
   runReview();
   runQuestions();
@@ -516,118 +718,24 @@ function renderData() {
   const behHtml = r.behavior.map((b) => `<div class="entry"><div class="entry-h"><span class="badge accent">${b.grade}학년</span>행동특성 및 종합의견</div><p>${esc(b.text)}</p></div>`).join("");
   const acc = (title, n, body, open = false) => `<details class="acc" ${open ? "open" : ""}><summary>${title}<span class="badge">${n}</span><span class="chev">${icon("chev")}</span></summary><div class="acc-body">${body}</div></details>`;
 
-  const structured = recordCount(r) > 0;
-  const fromPdf = r.meta.source === "pdf";
   p.innerHTML = `
-    ${r.meta.warnings.length ? `<div class="warnbox">${r.meta.warnings.map(esc).join("<br>")}${structured ? " 일부 영역은 아래 전송 텍스트에서 직접 보완할 수 있습니다." : ""}</div>` : ""}
-    ${structured ? `
+    ${r.meta.warnings.length ? `<div class="warnbox">${r.meta.warnings.map(esc).join("<br>")} 일부 영역은 아래 전송 텍스트에서 직접 보완할 수 있습니다.</div>` : ""}
     <div class="stat-row">${stats.map(([k, v, u]) => `<div class="stat"><small>${k}</small><b>${v}<em>${u}</em></b></div>`).join("")}</div>
     <div class="card sec">
-      <div class="sec-head"><h3>${fromPdf ? "추출된" : "불러온"} 6개 영역</h3><span class="sub">${fromPdf ? "성명·학교·반·번호 등 개인정보는 읽지 않았습니다" : `${esc(SOURCE_LABEL[r.meta.source] || "")} 파일에서 불러왔습니다`}${r.meta.masked ? ` · 개인정보 의심 패턴 ${r.meta.masked}건 마스킹` : ""}</span></div>
+      <div class="sec-head"><h3>추출된 6개 영역</h3><span class="sub">성명·학교·반·번호 등 개인정보는 읽지 않았습니다${r.meta.masked ? ` · 개인정보 의심 패턴 ${r.meta.masked}건 마스킹` : ""}</span></div>
       ${acc("창의적 체험활동 — 자율 · 동아리 · 진로", r.creative.filter((c) => c.text).length, creativeHtml, true)}
       ${acc("교과 성적", r.grades.length, `<div class="tbl-wrap"><table class="tbl"><thead><tr><th>학년-학기</th><th>구분</th><th>교과</th><th>과목</th><th>학점</th><th>원점수/평균(표준편차)</th><th>성취도(수강자)</th><th>등급/분포</th></tr></thead><tbody>${gradeRows}</tbody></table></div>`)}
       ${acc("세부능력 및 특기사항", r.seteuk.length, seteukHtml)}
       ${acc("행동특성 및 종합의견", r.behavior.length, behHtml)}
     </div>
-    ${editCardHtml()}` : ""}
     <div class="card sec send-box">
       <div class="sec-head"><h3>AI로 전송될 텍스트</h3><span class="sub" id="sendLen">${S.recordText.length.toLocaleString()}자</span>
         <div class="right"><button class="btn-ghost sm" id="restoreText" type="button">${icon("refresh")}원래대로</button></div></div>
-      <p class="hint" style="text-align:left;margin:-6px 0 10px">전송 전에 확인하고, 빼고 싶은 내용은 직접 지우거나 고칠 수 있습니다. 이 텍스트만 Gemini로 전송됩니다.</p>
+      <p class="hint" style="text-align:left;margin:-6px 0 10px">전송 전에 확인하고, 빼고 싶은 내용은 직접 지우거나 고칠 수 있습니다. 이 텍스트만 <span id="sendProviderNote">${esc(providerName(getAiConfig().provider))}</span>로 전송됩니다.</p>
       <textarea class="input mono" id="sendText" spellcheck="false">${esc(S.recordText)}</textarea>
     </div>`;
   $("#sendText").oninput = (e) => { S.recordText = e.target.value; $("#sendLen").textContent = `${S.recordText.length.toLocaleString()}자`; };
   $("#restoreText").onclick = () => { S.recordText = recordToText(S.record); $("#sendText").value = S.recordText; $("#sendLen").textContent = `${S.recordText.length.toLocaleString()}자`; toast("추출 원본으로 되돌렸습니다."); };
-  if (structured) bindEditCard();
-}
-
-// ---------------- 파일로 저장 · 편집 (MD / JSON / 엑셀) ----------------
-const EDIT_FMT = {
-  md: { label: "Markdown", ext: "md", mime: "text/markdown", make: recordToMarkdown, parse: (t) => markdownToRecord(t, "md") },
-  json: { label: "JSON", ext: "json", mime: "application/json", make: recordToJSON, parse: (t) => jsonToRecord(t, "json") },
-};
-function editDraft() {
-  return S.edit.draft ?? EDIT_FMT[S.edit.fmt].make(S.record);
-}
-function editCardHtml() {
-  const f = S.edit.fmt;
-  return `<div class="card sec edit-card">
-    <div class="sec-head"><h3>파일로 저장 · 편집</h3><span class="sub">${S.record.meta.source === "pdf" ? "PDF에서 추출한 6개 영역" : "불러온 데이터"}를 MD·JSON으로 고치고 저장합니다. 저장한 파일은 다음에 그대로 다시 올릴 수 있습니다.</span></div>
-    <div class="edit-bar">
-      <div class="seg fmt-seg" id="editFmt">${Object.entries(EDIT_FMT).map(([k, v]) => `<button type="button" data-v="${k}" class="${k === f ? "on" : ""}">${v.label}</button>`).join("")}</div>
-      <span class="edit-state" id="editState">${S.edit.draft != null ? "수정됨 · 아직 적용 안 함" : ""}</span>
-      <span class="grow"></span>
-      <button class="btn-ghost sm" id="editReset" type="button">${icon("refresh")}되돌리기</button>
-      <button class="btn-primary sm" id="editApply" type="button">${icon("check")}편집 내용 적용</button>
-    </div>
-    <textarea class="input mono" id="editText" spellcheck="false" aria-label="${EDIT_FMT[f].label} 편집">${esc(editDraft())}</textarea>
-    <div class="edit-bar">
-      <button class="btn-ghost sm" id="editDl" type="button">${icon("download")}.${EDIT_FMT[f].ext}로 저장</button>
-      <button class="btn-ghost sm" id="editDlOther" type="button">${icon("download")}.${f === "md" ? "json" : "md"}로 저장</button>
-      <button class="btn-ghost sm" id="editXlsx" type="button">${icon("download")}엑셀(.xlsx)로 저장</button>
-      <button class="btn-ghost sm" id="editCopy" type="button">${icon("copy")}복사</button>
-    </div>
-  </div>`;
-}
-
-function saveFile(content, ext, mime) {
-  const blob = content instanceof Blob ? content : new Blob([content], { type: `${mime};charset=utf-8` });
-  const a = document.createElement("a");
-  a.href = URL.createObjectURL(blob);
-  a.download = `생기부_추출데이터_${new Date().toISOString().slice(0, 10)}.${ext}`; // 파일명에 학생 이름을 넣지 않는다
-  a.click();
-  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
-}
-
-// 편집 중인 내용을 레코드로 해석 (실패하면 오류)
-function parseDraft() {
-  const r = EDIT_FMT[S.edit.fmt].parse($("#editText").value);
-  if (!recordCount(r)) throw new Error(`${EDIT_FMT[S.edit.fmt].label} 내용에서 6개 영역을 찾지 못했습니다. 영역 제목(##, ###)이나 키 이름을 확인하세요.`);
-  r.meta.source = S.record.meta.source;
-  r.meta.pages = S.record.meta.pages;
-  return r;
-}
-
-function bindEditCard() {
-  const ta = $("#editText");
-  ta.oninput = () => { S.edit.draft = ta.value; $("#editState").textContent = "수정됨 · 아직 적용 안 함"; };
-  $("#editFmt").onclick = (e) => {
-    const b = e.target.closest("button"); if (!b || b.dataset.v === S.edit.fmt) return;
-    if (S.edit.draft != null) {
-      // 고친 내용을 버리지 않도록 현재 형식으로 해석한 뒤 새 형식으로 바꿔 보여준다
-      try { const r = parseDraft(); S.edit = { fmt: b.dataset.v, draft: EDIT_FMT[b.dataset.v].make(r) }; }
-      catch (err) { return toast(err.message, true); }
-    } else S.edit = { fmt: b.dataset.v, draft: null };
-    renderData();
-  };
-  $("#editReset").onclick = () => {
-    if (S.edit.draft == null) return;
-    if (!confirm("적용하지 않은 편집 내용을 버릴까요?")) return;
-    S.edit.draft = null; renderData();
-  };
-  $("#editApply").onclick = () => {
-    try {
-      const r = parseDraft();
-      const fmt = S.edit.fmt;
-      const hasResults = S.questions.length || S.review;
-      loadRecord(r, { keepResults: true });
-      S.edit = { fmt, draft: null };
-      renderData();
-      toast(hasResults ? "편집 내용을 적용했습니다. 새 내용으로 분석하려면 ‘다시 분석 · 생성’을 누르세요." : "편집 내용을 적용했습니다. AI 전송 텍스트도 새로 만들었습니다.");
-    } catch (err) { toast(err.message, true); }
-  };
-  const current = () => { try { return S.edit.draft != null ? parseDraft() : S.record; } catch (err) { toast(err.message, true); return null; } };
-  $("#editDl").onclick = () => { const f = EDIT_FMT[S.edit.fmt]; if (S.edit.fmt === "json" && S.edit.draft != null && !current()) return; saveFile(ta.value, f.ext, f.mime); };
-  $("#editDlOther").onclick = () => { const r = current(); if (!r) return; const f = EDIT_FMT[S.edit.fmt === "md" ? "json" : "md"]; saveFile(f.make(r), f.ext, f.mime); };
-  $("#editXlsx").onclick = async () => {
-    const r = current(); if (!r) return;
-    try {
-      const XLSX = await loadXLSX();
-      const out = XLSX.write(recordToWorkbook(XLSX, r), { bookType: "xlsx", type: "array" });
-      saveFile(new Blob([out], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" }), "xlsx");
-    } catch (err) { toast(err.message, true); }
-  };
-  $("#editCopy").onclick = async () => { try { await navigator.clipboard.writeText(ta.value); toast("클립보드에 복사했습니다."); } catch { toast("복사에 실패했습니다.", true); } };
 }
 
 function weightedRank(rows) {
@@ -660,7 +768,6 @@ function renderReview() {
   const areas = areaOrder.map((a) => v.areas?.find((x) => x.area === a)).filter(Boolean);
   const stars = (n) => "★".repeat(n) + `<i>${"★".repeat(5 - n)}</i>`;
   p.innerHTML = `
-    <div class="card export-bar"><b>${icon("download")}생기부 리뷰 내보내기</b><span class="grow"></span>${exportBtns("review", true)}</div>
     <div class="card sec review-hero">
       <div><span class="type-tag">${esc(v.studentType)}</span><h2>${esc(target().major || "지원 학과")} 관점 총평</h2><p>${esc(v.summary)}</p>
         <div class="kw">${(v.keywords || []).map((k) => `<span>#${esc(k)}</span>`).join("")}</div></div>
@@ -784,7 +891,8 @@ function renderQuestions() {
         <select id="qArea" aria-label="영역 필터"><option value="all">모든 영역</option>${areas.map((a) => `<option value="${esc(a)}" ${S.filter.area === a ? "selected" : ""}>${esc(AREA_LABEL[a] || a)}</option>`).join("")}</select>
         <button class="btn-ghost ${S.filter.kept ? "on" : ""}" id="qKept" type="button">${icon("star")}보관 ${keptN}</button>
         <button class="btn-ghost" id="qOpen" type="button">${S.openAll ? "모두 접기" : "모두 펼치기"}</button>
-        ${exportBtns("questions")}
+        <button class="btn-ghost" id="qPrint" type="button">${icon("print")}PDF</button>
+        <button class="btn-ghost" id="qTxt" type="button">${icon("download")}TXT</button>
         <button class="btn-ghost" id="qCopy" type="button">${icon("copy")}복사</button>
       </div>
     </div>
@@ -795,7 +903,9 @@ function renderQuestions() {
   $("#qArea").onchange = (e) => { S.filter.area = e.target.value; renderQuestions(); };
   $("#qKept").onclick = () => { S.filter.kept = !S.filter.kept; renderQuestions(); };
   $("#qOpen").onclick = () => { S.openAll = !S.openAll; renderQuestions(); };
-  $("#qCopy").onclick = async () => { try { await navigator.clipboard.writeText(toText(questionsDoc().blocks)); toast("클립보드에 복사했습니다."); } catch { toast("복사에 실패했습니다.", true); } };
+  $("#qPrint").onclick = printReport;
+  $("#qTxt").onclick = () => downloadTxt();
+  $("#qCopy").onclick = async () => { try { await navigator.clipboard.writeText(exportText()); toast("클립보드에 복사했습니다."); } catch { toast("복사에 실패했습니다.", true); } };
   $("#qList").onclick = onCardAction;
 }
 
@@ -828,6 +938,7 @@ function toggleEditBox(q, card) {
 }
 
 async function rewriteQuestion(q, card, instruction) {
+  if (!hasAnyKey()) { toast("먼저 API 설정에서 키를 입력하세요."); return openKeyDialog(); }
   card.classList.add("busy");
   try {
     const nq = await api("/api/question", { record: S.recordText, target: target(), question: q, instruction, followDepth: S.opts.depth, others: S.questions.filter((x) => x !== q).map((x) => x.question) });
@@ -845,132 +956,37 @@ async function rewriteQuestion(q, card, instruction) {
 
 // 내보내기
 function exportSet() { const k = S.questions.filter((q) => q.kept); return k.length ? k : S.questions; }
-// ---------------- 결과물 내보내기 (PDF 인쇄 · 한글 · Word · TXT) ----------------
-const EXPORT_FMTS = [["pdf", "print", "PDF·인쇄"], ["hwpx", "download", "한글"], ["docx", "download", "Word"], ["txt", "download", "TXT"]];
-function exportBtns(kind, sm = false) {
-  return EXPORT_FMTS.map(([f, ic, l]) => `<button class="btn-ghost${sm ? " sm" : ""}" type="button" data-export="${kind}:${f}" title="${l}로 내보내기">${icon(ic)}${l}</button>`).join("");
+function exportText() {
+  const t = target();
+  const lines = [`[생기부 맞춤 면접 질문] ${[t.university, t.major].filter(Boolean).join(" ") || ""}`, ""];
+  exportSet().forEach((q, i) => {
+    lines.push(`Q${i + 1}. ${q.question}`, `  - 평가요소: ${q.category} / 근거: ${q.source}${q.evidence ? ` "${q.evidence}"` : ""}`, `  - 출제 의도: ${q.intent}`);
+    if (q.answerGuide?.length) lines.push(`  - 답변 포인트: ${q.answerGuide.join(" / ")}`);
+    lines.push(`  - 모범 답변: ${q.sampleAnswer}`);
+    q.followUps?.forEach((f, j) => lines.push(`  - 꼬리질문 ${j + 1}: ${f}`));
+    lines.push("");
+  });
+  return lines.join("\n");
 }
-const today = () => new Date().toLocaleDateString("ko-KR");
-const targetLine = (extra = []) => [target().university, target().major, ...extra].filter(Boolean).join(" · ");
-
-function questionsDoc() {
-  const set = exportSet();
-  if (!set.length) return null;
-  const kept = S.questions.some((q) => q.kept);
-  return {
-    title: "생기부 맞춤 면접 질문", file: "면접질문",
-    blocks: [
-      { t: "title", text: "생기부 맞춤 면접 질문" },
-      { t: "meta", text: `${targetLine([target().mode])} · ${set.length}문항${kept ? "(보관 문항)" : ""} · ${today()}` },
-      ...set.map((q, i) => ({ t: "item", blocks: [
-        { t: "tag", text: `${q.category} · ${AREA_LABEL[q.area] || q.area || ""} · 난이도 ${q.difficulty}/5` },
-        { t: "h2", text: `Q${i + 1}. ${q.question}` },
-        { t: "p", label: "근거", text: `${q.source}${q.evidence ? ` "${q.evidence}"` : ""}` },
-        { t: "p", label: "출제 의도", text: q.intent },
-        ...(q.answerGuide?.length ? [{ t: "p", label: "답변 포인트", text: "" }, ...q.answerGuide.map((a, j) => ({ t: "li", n: j + 1, text: a }))] : []),
-        { t: "p", label: "모범 답변", text: q.sampleAnswer },
-        ...(q.followUps?.length ? [{ t: "p", label: "꼬리질문", text: "" }, ...q.followUps.map((f, j) => ({ t: "li", n: j + 1, text: f }))] : []),
-      ] })),
-    ],
-  };
-}
-
-function reviewDoc() {
-  const v = S.review;
-  if (!v) return null;
-  const list = (arr, n) => (arr || []).map((x, i) => ({ t: "li", text: x, ...(n ? { n: i + 1 } : {}) }));
-  const comps = COMPETENCIES.map((n) => v.competencies?.find((c) => c.name === n)).filter(Boolean);
-  const areaOrder = ["자율활동", "동아리활동", "진로활동", "교과성적", "세부능력및특기사항", "행동특성및종합의견"];
-  const areas = areaOrder.map((a) => v.areas?.find((x) => x.area === a)).filter(Boolean);
-  const r = S.record;
-  const keys = r ? [...new Set(r.grades.filter((g) => g.rank).map((g) => `${g.grade}-${g.semester}`))] : [];
-  const trend = keys.map((k) => `${k.replace("-", "학년 ")}학기 ${weightedRank(r.grades.filter((g) => `${g.grade}-${g.semester}` === k)).toFixed(2)}등급`);
-  return {
-    title: "생기부 리뷰", file: "생기부리뷰",
-    blocks: [
-      { t: "title", text: `생기부 리뷰 — ${target().major || "지원 학과"} 관점` },
-      { t: "meta", text: `${targetLine()}${targetLine() ? " · " : ""}${today()}` },
-      { t: "h1", text: "총평" },
-      { t: "p", label: "학생 유형", text: v.studentType },
-      { t: "p", text: v.summary },
-      ...(v.keywords?.length ? [{ t: "p", label: "키워드", text: v.keywords.map((k) => "#" + k).join(" ") }] : []),
-      { t: "h1", text: `전공 적합도 ${Math.max(0, Math.min(100, v.majorFit?.score ?? 0))}점` },
-      { t: "p", text: v.majorFit?.comment },
-      { t: "h1", text: "8대 평가요소" },
-      ...comps.map((c) => ({ t: "li", text: `${c.name} ${c.score}점 — ${c.comment || ""}` })),
-      { t: "h1", text: "영역별 평가" },
-      ...areas.map((a) => ({ t: "item", blocks: [
-        { t: "h2", text: `${AREA_LABEL[a.area] || a.area} (${"★".repeat(Math.max(0, Math.min(5, a.rating)))}${"☆".repeat(5 - Math.max(0, Math.min(5, a.rating)))})` },
-        { t: "p", text: a.summary },
-        ...(a.highlights?.length ? [{ t: "p", label: "돋보이는 점", text: "" }, ...list(a.highlights)] : []),
-        ...(a.concerns?.length ? [{ t: "p", label: "아쉬운 점", text: "" }, ...list(a.concerns)] : []),
-      ] })),
-      { t: "h1", text: "면접에서 살릴 강점" }, ...list(v.strengths),
-      { t: "h1", text: "압박 질문이 올 약점" }, ...list(v.risks),
-      ...(trend.length || v.gradeTrend ? [{ t: "h1", text: "학기별 평균 등급 추이" }, ...(trend.length ? [{ t: "p", text: trend.join(" → ") }] : []), ...(v.gradeTrend ? [{ t: "p", text: v.gradeTrend }] : [])] : []),
-      { t: "h1", text: "면접 대비 전략" }, ...list(v.strategy, true),
-    ],
-  };
-}
-
-function practiceDoc() {
-  const P = S.practice;
-  if (!P?.list?.length) return null;
-  const done = P.list.filter((x) => x.fb);
-  const avg = done.length ? Math.round(done.reduce((s, x) => s + x.fb.score, 0) / done.length) : null;
-  return {
-    title: "모의 면접 결과", file: "모의면접결과",
-    blocks: [
-      { t: "title", text: "모의 면접 결과" },
-      { t: "meta", text: `${targetLine()}${targetLine() ? " · " : ""}${done.length}/${P.list.length}문항 평가${avg != null ? ` · 평균 ${avg}점` : ""} · 답변 시간 ${P.sec}초 · ${today()}` },
-      ...P.list.map((x, i) => ({ t: "item", blocks: [
-        { t: "tag", text: `${x.q.category}${x.fb ? ` · ${x.fb.score}점 (${x.fb.grade})` : " · 평가 안 함"}` },
-        { t: "h2", text: `Q${i + 1}. ${x.q.question}` },
-        { t: "p", label: "내 답변", text: x.answer.trim() || "(답변 없음)" },
-        ...(x.fb ? [
-          { t: "p", label: "한 줄 평", text: x.fb.oneLine },
-          ...(x.fb.evidenceUse ? [{ t: "p", label: "생기부 근거 활용", text: x.fb.evidenceUse }] : []),
-          ...(x.fb.strengths?.length ? [{ t: "p", label: "잘한 점", text: "" }, ...x.fb.strengths.map((s) => ({ t: "li", text: s }))] : []),
-          ...(x.fb.improvements?.length ? [{ t: "p", label: "보완할 점", text: "" }, ...x.fb.improvements.map((s) => ({ t: "li", text: s }))] : []),
-          { t: "p", label: "다듬은 답변", text: x.fb.revisedAnswer },
-          ...(x.fb.followUp ? [{ t: "p", label: "면접관의 다음 질문", text: x.fb.followUp }] : []),
-        ] : []),
-      ] })),
-    ],
-  };
-}
-
-const DOCS = { questions: questionsDoc, review: reviewDoc, practice: practiceDoc };
-function exportName(doc, ext) {
-  const tag = (target().major || "").replace(/[\\/:*?"<>|]/g, "").trim();
-  return `${doc.file}${tag ? "_" + tag : ""}_${new Date().toISOString().slice(0, 10)}.${ext}`;
-}
-function saveBlob(blob, name) {
+function downloadTxt() {
+  const blob = new Blob(["﻿" + exportText()], { type: "text/plain;charset=utf-8" });
   const a = document.createElement("a");
   a.href = URL.createObjectURL(blob);
-  a.download = name;
+  a.download = `면접질문_${(target().major || "생기부").replace(/[\\/:*?"<>|]/g, "")}.txt`;
   a.click();
-  setTimeout(() => URL.revokeObjectURL(a.href), 1500);
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 }
-async function runExport(kind, fmt, btn) {
-  const doc = DOCS[kind]?.();
-  if (!doc) return toast("내보낼 결과가 없습니다.", true);
-  if (fmt === "pdf") {
-    $("#printRoot").innerHTML = toPrintHtml(doc.blocks);
-    return window.print();
-  }
-  if (btn) btn.disabled = true;
-  try {
-    if (fmt === "txt") saveBlob(new Blob(["\uFEFF" + toText(doc.blocks)], { type: "text/plain;charset=utf-8" }), exportName(doc, "txt"));
-    if (fmt === "docx") saveBlob(await toDocx(doc.blocks, doc.title), exportName(doc, "docx"));
-    if (fmt === "hwpx") saveBlob(await toHwpx(doc.blocks, doc.title), exportName(doc, "hwpx"));
-    toast(`${{ txt: "TXT", docx: "Word", hwpx: "한글" }[fmt]} 파일을 저장했습니다.`);
-  } catch (e) {
-    console.error(e);
-    toast("파일을 만들지 못했습니다: " + e.message, true);
-  } finally {
-    if (btn) btn.disabled = false;
-  }
+function printReport() {
+  const t = target();
+  const set = exportSet();
+  $("#printRoot").innerHTML = `<h1>생기부 맞춤 면접 질문</h1>
+    <div class="meta">${esc([t.university, t.major, t.mode].filter(Boolean).join(" · "))} · ${set.length}문항 · ${new Date().toLocaleDateString("ko-KR")}</div>
+    ${set.map((q, i) => `<div class="pq"><div class="tag">${esc(q.category)} · ${esc(q.source)} · 난이도 ${q.difficulty}/5</div><h2>Q${i + 1}. ${esc(q.question)}</h2>
+      <p><span class="lbl">출제 의도</span> ${esc(q.intent)}</p>
+      ${q.answerGuide?.length ? `<p><span class="lbl">답변 포인트</span> ${q.answerGuide.map(esc).join(" / ")}</p>` : ""}
+      <p><span class="lbl">모범 답변</span> ${esc(q.sampleAnswer)}</p>
+      ${q.followUps?.length ? `<p class="lbl">꼬리질문</p><ol>${q.followUps.map((f) => `<li>${esc(f)}</li>`).join("")}</ol>` : ""}</div>`).join("")}`;
+  window.print();
 }
 
 // ---------------- 패널: 실전 연습 ----------------
@@ -1081,6 +1097,7 @@ function toggleMic(SR, ans, cur) {
 
 async function submitAnswer(cur) {
   if (!cur.answer.trim()) return toast("답변을 입력하거나 말해 주세요.", true);
+  if (!hasAnyKey()) { toast("먼저 API 설정에서 키를 입력하세요."); return openKeyDialog(); }
   try { recog?.stop(); } catch {}
   clearInterval(timerId);
   const btn = $("#prSubmit");
@@ -1125,7 +1142,6 @@ function renderPracticeSummary() {
   const avg = done.length ? Math.round(done.reduce((s, x) => s + x.fb.score, 0) / done.length) : 0;
   $("#panel-practice").innerHTML = `<div class="card sec">
     <div class="sec-head"><h3>모의 면접 결과</h3><span class="sub">${done.length} / ${P.list.length}문항 평가</span><div class="right"><button class="btn-primary" id="prAgain" type="button" style="height:38px">${icon("refresh")}새 세트로 다시</button></div></div>
-    <div class="export-bar inline"><b>${icon("download")}결과 내보내기</b><span class="sub">질문 · 내 답변 · AI 채점 · 다듬은 답변</span><span class="grow"></span>${exportBtns("practice", true)}</div>
     ${done.length ? `<div class="fb-head" style="margin-bottom:14px"><div class="fb-score">${avg}</div><div><b>평균 점수</b><p>낮은 점수 문항의 ‘다듬은 답변’을 다시 읽고 반복 연습하세요.</p></div></div>` : ""}
     <div class="summary-list">${P.list.map((x, i) => `<div><span class="badge">${i + 1}</span><span>${esc(x.q.question)}</span><b>${x.fb ? `${x.fb.score}점` : "건너뜀"}</b></div>`).join("")}</div>
   </div>`;
@@ -1154,6 +1170,7 @@ function renderUniv() {
         <div class="card uni-card"><h4>${icon("list")}고교 연계·권장 과목</h4>${list(u.related)}</div>
         <div class="card uni-card"><h4>${icon("sparkle")}면접 대비 팁</h4>${list(u.tips)}</div>
       </div>
+      ${u.providerNote ? `<div class="warnbox" style="margin-top:16px">${esc(u.providerNote)}</div>` : ""}
       ${u.sources?.length ? `<div class="card sec" style="margin-top:16px"><div class="sec-head"><h3>출처</h3></div><div class="src">${u.sources.map((s) => `<a href="${esc(s.uri)}" target="_blank" rel="noopener noreferrer">${icon("link")}<span>${esc(s.title)}</span></a>`).join("")}</div></div>` : ""}`;
   } else body = emptyBlock("globe", "지원 학과 정보를 확인하세요", "AI Studio 면접 생성기처럼 학과 인재상과 평가 방식을 함께 보면 답변 방향을 잡기 쉽습니다.");
   p.innerHTML = head + body;
@@ -1164,6 +1181,7 @@ function renderUniv() {
 async function runUniv() {
   const t = target();
   if (!t.university && !t.major) { toast("대학 또는 학과를 입력하세요.", true); $("#univ").focus(); return; }
+  if (!hasAnyKey()) { toast("먼저 API 설정에서 키를 입력하세요."); return openKeyDialog(); }
   S.uniState = "loading"; renderUniv(); renderTabs();
   try { S.uni = await api("/api/university", { target: t }); S.uniState = "done"; }
   catch (e) { S.uniState = "error"; S.uniError = e.message; }
@@ -1181,11 +1199,11 @@ async function init() {
   ["#univ", "#major"].forEach((s) => $(s).addEventListener("change", () => S.tab === "univ" && renderUniv()));
   window.addEventListener("beforeunload", (e) => { if (S.questions.length) { e.preventDefault(); e.returnValue = ""; } });
   initKeyDialog();
-  document.addEventListener("click", (e) => { const b = e.target.closest("[data-export]"); if (b) { const [k, f] = b.dataset.export.split(":"); runExport(k, f, b); } });
   try {
     const h = await fetch("/api/health").then((r) => r.json());
     serverHasKey = !!h.keyConfigured;
-    $("#keyBtn").dataset.model = h.model;
+    serverHasOneportKey = !!h.oneportKeyConfigured;
+    if (h.model) defaultModel = h.model;
   } catch {}
   silentKeyCheck();
 }
