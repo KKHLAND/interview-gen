@@ -144,62 +144,54 @@ async function api(path, body) {
   return data;
 }
 
-// ---------------- API 설정 (Google Gemini / 원포트) ----------------
-// 두 서비스의 키를 이 브라우저(localStorage 또는 sessionStorage)에 각각 따로 저장하고,
-// 요청마다 선택된 서비스의 키·모델을 헤더로 이 앱의 서버에 보낸다. (서버는 키를 저장하지 않는다)
-const STORE = { provider: "ai_provider", gemini: "gemini_api_key", oneport: "oneport_api_key", geminiModel: "gemini_model", oneportModel: "oneport_model" };
-const PROV_LABEL = { gemini: "Gemini", oneport: "원포트" };
-const server = { gemini: false, oneport: false, oneportModel: "gemini-4-hydrogen" };
+// ---------------- API 설정 (Google Gemini) ----------------
+// Gemini 키를 이 브라우저(localStorage 또는 sessionStorage)에 저장하고,
+// 요청마다 키·모델을 헤더로 이 앱의 서버에 보낸다. (서버는 키를 저장하지 않는다)
+const STORE = { key: "gemini_api_key", model: "gemini_model" };
+const DEFAULT_MODEL = "gemini-4-hydrogen";
+const server = { key: false, model: DEFAULT_MODEL, models: [DEFAULT_MODEL] };
 let keyState = "none"; // none | unknown | ok | bad
-let dlgProv = "gemini"; // 설정 창에서 보고 있는 서비스
 const lget = (k) => { try { return localStorage.getItem(k) || ""; } catch { return ""; } };
 const lset = (k, v) => { try { v ? localStorage.setItem(k, v) : localStorage.removeItem(k); } catch {} };
-function getProvider() { return lget(STORE.provider) === "oneport" ? "oneport" : "gemini"; }
-function getKey(p = getProvider()) {
-  try { return sessionStorage.getItem(STORE[p]) || localStorage.getItem(STORE[p]) || ""; } catch { return ""; }
+// 예전에 쓰던 원포트 설정은 지운다
+try { ["ai_provider", "oneport_api_key", "oneport_model"].forEach((k) => { localStorage.removeItem(k); sessionStorage.removeItem(k); }); } catch {}
+function getKey() {
+  try { return sessionStorage.getItem(STORE.key) || localStorage.getItem(STORE.key) || ""; } catch { return ""; }
 }
-function getModel(p = getProvider()) { return p === "oneport" ? lget(STORE.oneportModel) || server.oneportModel : lget(STORE.geminiModel); }
-function storeKey(p, k, keep) {
+function getModel() { return lget(STORE.model) || server.model; }
+function storeKey(k, keep) {
   try {
-    localStorage.removeItem(STORE[p]); sessionStorage.removeItem(STORE[p]);
-    if (k) (keep === "session" ? sessionStorage : localStorage).setItem(STORE[p], k);
+    localStorage.removeItem(STORE.key); sessionStorage.removeItem(STORE.key);
+    if (k) (keep === "session" ? sessionStorage : localStorage).setItem(STORE.key, k);
   } catch {}
 }
-function authHeaders(p = getProvider()) {
-  const h = { "x-ai-provider": p };
-  const k = getKey(p), m = getModel(p);
-  if (k) h[p === "oneport" ? "x-oneport-key" : "x-gemini-key"] = k;
-  if (m) h["x-ai-model"] = m;
+function authHeaders() {
+  const h = { "x-ai-model": getModel() };
+  const k = getKey();
+  if (k) h["x-gemini-key"] = k;
   return h;
 }
-function hasAnyKey(p = getProvider()) { return !!getKey(p) || server[p]; }
+function hasAnyKey() { return !!getKey() || server.key; }
 const maskKey = (k) => (k.length > 12 ? `${k.slice(0, 5)}…${k.slice(-4)}` : "••••");
 
 function setKeyState(s) {
   keyState = s;
-  const p = getProvider(), name = PROV_LABEL[p];
   const dot = $("#keyDot"), label = $("#keyLabel");
   dot.className = "kdot" + (s === "ok" ? " ok" : s === "unknown" ? " wait" : "");
-  label.textContent = s === "none" ? "API 설정" : s === "bad" ? `${name} 키 확인 필요` : `${name} 사용 중`;
-  $("#keyBtn").dataset.prov = s === "none" ? "" : p;
-  const m = getModel(p) || "자동";
-  $("#keyBtn").title = s === "ok" ? `${name} 연결 정상 · 모델 ${m} · 클릭해서 API 설정 변경` : "API 설정 (Google Gemini / 원포트)";
+  label.textContent = s === "none" ? "API 설정" : s === "bad" ? "Gemini 키 확인 필요" : "Gemini 사용 중";
+  $("#keyBtn").dataset.prov = s === "none" ? "" : "gemini";
+  const m = getModel();
+  $("#keyBtn").title = s === "ok" ? `Gemini 연결 정상 · 모델 ${m} · 클릭해서 API 설정 변경` : "API 설정 (Google Gemini)";
   const hint = $("#runHint");
-  if (hint) hint.innerHTML = hasAnyKey() ? `생기부 리뷰와 맞춤 면접 질문을 동시에 만듭니다. <span style="color:var(--text-3)">(${name} · ${esc(m)})</span>` : `먼저 <a href="#" id="hintKey">API 키를 설정</a>하세요.`;
+  if (hint) hint.innerHTML = hasAnyKey() ? `생기부 리뷰와 맞춤 면접 질문을 동시에 만듭니다. <span style="color:var(--text-3)">(Gemini · ${esc(m)})</span>` : `먼저 <a href="#" id="hintKey">API 키를 설정</a>하세요.`;
   $("#hintKey")?.addEventListener("click", (e) => { e.preventDefault(); openKeyDialog(); });
-  refreshProvStates();
 }
 
-function keyFormat(p, k) {
+function keyFormat(k) {
   if (!k) return ["", ""];
   if (/\s/.test(k)) return ["warn", "키 중간에 공백이나 줄바꿈이 있습니다. 다시 복사해 보세요."];
-  if (p === "oneport") {
-    if (k.startsWith("sk-so-")) return ["ok", "✓ 원포트 API 키 형식입니다."];
-    return ["warn", "원포트 키는 보통 <code>sk-so-</code>로 시작합니다. 맞는 키인지 확인하세요."];
-  }
   if (k.startsWith("AQ.")) return ["ok", "✓ 새 형식(AQ.) Gemini API 키입니다."];
   if (k.startsWith("AIza")) return ["ok", "✓ 이전 형식(AIza) API 키입니다. 그대로 사용할 수 있습니다."];
-  if (k.startsWith("sk-so-")) return ["warn", "원포트 키처럼 보입니다. 위에서 ‘원포트 (OnePort)’를 선택한 뒤 붙여넣으세요."];
   return ["warn", "Gemini 키는 보통 <code>AQ.</code> 또는 <code>AIza</code>로 시작합니다. 맞는 키인지 확인하세요."];
 }
 
@@ -210,20 +202,27 @@ function showTest(kind, title, sub) {
   box.innerHTML = `${kind === "run" ? '<span class="spin"></span>' : icon(kind === "ok" ? "check" : "alert")}<div><b>${title}</b>${sub ? `<p>${sub}</p>` : ""}</div>`;
 }
 
-const keyInputOf = (p) => $(p === "oneport" ? "#opKeyInput" : "#keyInput");
-const modelInputOf = (p) => (p === "oneport" ? $("#opModel").value.trim() || server.oneportModel : $("#geminiModel").value);
+const modelInput = () => $("#geminiModel").value || DEFAULT_MODEL;
 
-async function testKey(p, k, model) {
-  showTest("run", "연결 테스트 중…", `${PROV_LABEL[p]}에 짧은 요청을 보내 키와 모델을 확인합니다.`);
+// 모델 선택 목록을 채운다. 저장된 모델이 목록에 없어도 선택지로 넣어 둔다
+function fillModels(list, selected = getModel()) {
+  const all = [...new Set([DEFAULT_MODEL, ...server.models, ...list, selected].filter(Boolean))];
+  $("#geminiModel").innerHTML = all.map((m) => `<option value="${esc(m)}">${esc(m)}${m === DEFAULT_MODEL ? " (기본)" : ""}</option>`).join("");
+  $("#geminiModel").value = selected;
+}
+
+async function testKey(k, model) {
+  showTest("run", "연결 테스트 중…", "Gemini에 짧은 요청을 보내 키와 모델을 확인합니다.");
   try {
-    const res = await fetch("/api/test-key", { method: "POST", headers: { "Content-Type": "application/json", ...(k ? {} : authHeaders(p)) }, body: JSON.stringify({ provider: p, key: k, model }) });
+    const res = await fetch("/api/test-key", { method: "POST", headers: { "Content-Type": "application/json", ...(k ? {} : authHeaders()) }, body: JSON.stringify({ key: k, model }) });
     const d = await res.json().catch(() => ({}));
     if (!res.ok) throw new Error(d.error || `연결 실패 (${res.status})`);
-    showTest("ok", "연결 성공! 바로 사용할 수 있습니다.", `${PROV_LABEL[p]} · 모델 <b style="display:inline">${esc(d.modelVersion || d.model)}</b> · 응답 ${(d.ms / 1000).toFixed(1)}초${d.source === "server" ? " · 서버(.env) 키 사용" : ""}`);
+    const fell = d.model && d.model !== model ? ` · <span style="color:var(--warn,#b45309)">${esc(model)} 대신 사용</span>` : "";
+    showTest("ok", "연결 성공! 바로 사용할 수 있습니다.", `Gemini · 모델 <b style="display:inline">${esc(d.modelVersion || d.model)}</b>${fell} · 응답 ${(d.ms / 1000).toFixed(1)}초${d.source === "server" ? " · 서버(.env) 키 사용" : ""}`);
     return true;
   } catch (e) {
-    const tip = /원포트/.test(e.message) ? (/모델/.test(e.message) ? "‘목록’ 버튼으로 쓸 수 있는 모델을 불러와 골라 보세요." : /키가 올바르지/.test(e.message) ? "원포트에서 발급한 sk-so- 키를 다시 복사해 붙여넣어 보세요." : "")
-      : /한도/.test(e.message) ? "무료 등급 한도일 수 있습니다. 1분 뒤 다시 시도하거나 결제를 연결하세요."
+    const tip = /한도/.test(e.message) ? "무료 등급 한도일 수 있습니다. 1분 뒤 다시 시도하거나 결제를 연결하세요."
+      : /모델을 찾지 못했/.test(e.message) ? "‘목록’ 버튼으로 이 키에서 쓸 수 있는 모델을 불러와 골라 보세요."
       : /접근을 차단/.test(e.message) ? "키를 다시 붙여넣어도 해결되지 않습니다. 학교 계정이 아닌 개인 Google 계정(시크릿 창에서 로그인 권장)으로 새 키를 만들어 시도해 보세요."
       : /권한이 없습니다/.test(e.message) ? "키를 제대로 붙여넣었는데도 이 오류가 나면, 학교 계정이 아닌 개인 Google 계정으로 새 키를 만들어 시도해 보세요."
       : /키가 올바르지/.test(e.message) ? "AI Studio에서 키를 다시 복사해 붙여넣어 보세요. 삭제된 키는 사용할 수 없습니다. 학교 계정 키라면 개인 계정 키로도 시도해 보세요."
@@ -233,144 +232,107 @@ async function testKey(p, k, model) {
   }
 }
 
-function refreshProvStates() {
-  const cur = getProvider();
-  for (const [p, id] of [["gemini", "#provGeminiState"], ["oneport", "#provOnePortState"]]) {
-    const el = $(id);
-    if (!el) continue;
-    const k = getKey(p);
-    el.textContent = (k ? `저장됨 ${maskKey(k)}` : server[p] ? "서버 키 사용" : "키 없음") + (cur === p && hasAnyKey(p) ? " · 사용 중" : "");
-  }
-}
-
-function setDlgProv(p) {
-  dlgProv = p;
-  $$("#keyDlg .prov-seg [data-prov]").forEach((b) => { const on = b.dataset.prov === p; b.classList.toggle("on", on); b.setAttribute("aria-checked", String(on)); });
-  $$("#keyDlg .prov-panel").forEach((el) => (el.hidden = el.dataset.panel !== p));
+function openKeyDialog() {
+  const dlg = $("#keyDlg");
+  $("#keyInput").value = getKey();
+  $("#keyInput").type = "password";
+  fillModels([], getModel());
+  $("#geminiGuide").open = !getKey() && !server.key;
   $("#testBox").hidden = true;
   let keep = "local";
-  try { if (sessionStorage.getItem(STORE[p])) keep = "session"; } catch {}
-  $$('input[name="keep"]', $("#keyDlg")).forEach((r) => (r.checked = r.value === keep));
-  if (p === getProvider() && keyState === "ok") showTest("ok", `현재 ${PROV_LABEL[p]}로 연결되어 있습니다.`, getKey(p) ? `저장된 키 ${esc(maskKey(getKey(p)))} · 모델 ${esc(getModel(p) || "자동")}` : "서버(.env) 키 사용 중");
-  else if (!getKey(p) && server[p]) showTest("ok", "서버(.env)에 키가 설정되어 있습니다.", "따로 입력하지 않아도 됩니다. 다른 키를 쓰려면 아래에 입력하세요.");
+  try { if (sessionStorage.getItem(STORE.key)) keep = "session"; } catch {}
+  $$('input[name="keep"]', dlg).forEach((r) => (r.checked = r.value === keep));
+  if (keyState === "ok") showTest("ok", "현재 Gemini로 연결되어 있습니다.", getKey() ? `저장된 키 ${esc(maskKey(getKey()))} · 모델 ${esc(getModel())}` : "서버(.env) 키 사용 중");
+  else if (!getKey() && server.key) showTest("ok", "서버(.env)에 키가 설정되어 있습니다.", "따로 입력하지 않아도 됩니다. 다른 키를 쓰려면 아래에 입력하세요.");
   updateFmt();
-  refreshProvStates();
-}
-
-function openKeyDialog(p = getProvider()) {
-  const dlg = $("#keyDlg");
-  $("#keyInput").value = getKey("gemini");
-  $("#opKeyInput").value = getKey("oneport");
-  $$("#keyDlg .key-row input").forEach((i) => { if (i.id !== "opModel") i.type = "password"; });
-  $("#geminiModel").value = getModel("gemini");
-  $("#opModel").value = getModel("oneport");
-  $("#geminiGuide").open = !getKey("gemini") && !server.gemini;
-  setDlgProv(p);
   if (!dlg.open) dlg.showModal();
-  setTimeout(() => keyInputOf(p).focus(), 50);
+  setTimeout(() => $("#keyInput").focus(), 50);
 }
 function updateFmt() {
-  for (const p of ["gemini", "oneport"]) {
-    const [cls, msg] = keyFormat(p, keyInputOf(p).value.trim());
-    const el = $(p === "oneport" ? "#opKeyFmt" : "#keyFmt");
-    el.className = "key-fmt " + cls;
-    el.innerHTML = msg;
-  }
+  const [cls, msg] = keyFormat($("#keyInput").value.trim());
+  const el = $("#keyFmt");
+  el.className = "key-fmt " + cls;
+  el.innerHTML = msg;
 }
 
-async function loadOnePortModels(quiet) {
-  const k = $("#opKeyInput").value.trim();
-  const fmt = $("#opModelFmt");
-  if (!k && !server.oneport) { if (!quiet) { fmt.className = "key-fmt warn"; fmt.textContent = "원포트 키를 먼저 붙여넣으세요."; } return; }
+// 이 키로 쓸 수 있는 최신 Gemini 모델 목록을 불러온다
+async function loadGeminiModels() {
+  const k = $("#keyInput").value.trim();
+  const fmt = $("#modelFmt");
+  if (!k && !server.key) { fmt.className = "key-fmt warn"; fmt.textContent = "Gemini 키를 먼저 붙여넣으세요."; return; }
   fmt.className = "key-fmt"; fmt.textContent = "모델 목록을 불러오는 중…";
   try {
-    const res = await fetch("/api/oneport-models", { method: "POST", headers: { "Content-Type": "application/json", ...(k ? {} : authHeaders("oneport")) }, body: JSON.stringify({ key: k }) });
+    const res = await fetch("/api/gemini-models", { method: "POST", headers: { "Content-Type": "application/json", ...(k ? {} : authHeaders()) }, body: JSON.stringify({ key: k }) });
     const d = await res.json().catch(() => ({}));
     if (!res.ok) throw new Error(d.error || `불러오기 실패 (${res.status})`);
-    const list = [...new Set([server.oneportModel, ...(d.models || [])])];
-    $("#opModelList").innerHTML = list.map((m) => `<option value="${esc(m)}"></option>`).join("");
-    fmt.className = "key-fmt ok"; fmt.textContent = `✓ 사용할 수 있는 모델 ${d.models?.length || 0}개를 불러왔습니다. 입력란을 클릭해 고르거나 직접 입력하세요.`;
+    fillModels(d.models || [], $("#geminiModel").value);
+    fmt.className = "key-fmt ok"; fmt.textContent = `✓ 이 키로 쓸 수 있는 Gemini 모델 ${d.models?.length || 0}개를 불러왔습니다.`;
   } catch (e) {
-    fmt.className = "key-fmt warn"; fmt.textContent = `목록을 불러오지 못했습니다. 모델명을 직접 입력하세요. (${e.message.slice(0, 120)})`;
+    fmt.className = "key-fmt warn"; fmt.textContent = `목록을 불러오지 못했습니다. 기본 목록에서 고르세요. (${e.message.slice(0, 120)})`;
   }
 }
 
 function initKeyDialog() {
   $("#keyBtn").onclick = () => openKeyDialog();
-  for (const input of [$("#keyInput"), $("#opKeyInput")]) {
-    input.oninput = updateFmt;
-    input.addEventListener("paste", () => setTimeout(() => { input.value = input.value.trim(); updateFmt(); }, 0));
-    input.onkeydown = (e) => { if (e.key === "Enter") { e.preventDefault(); $("#keySave").click(); } };
-  }
+  const input = $("#keyInput");
+  input.oninput = updateFmt;
+  input.addEventListener("paste", () => setTimeout(() => { input.value = input.value.trim(); updateFmt(); }, 0));
+  input.onkeydown = (e) => { if (e.key === "Enter") { e.preventDefault(); $("#keySave").click(); } };
   $$("#keyDlg .key-eye").forEach((btn) => (btn.onclick = () => {
-    const input = $("#" + btn.dataset.eye);
-    input.type = input.type === "password" ? "text" : "password";
-    btn.innerHTML = icon(input.type === "password" ? "eye" : "lock");
+    const el = $("#" + btn.dataset.eye);
+    el.type = el.type === "password" ? "text" : "password";
+    btn.innerHTML = icon(el.type === "password" ? "eye" : "lock");
   }));
-  // 서비스 선택: 이미 키가 있는 서비스면 바로 전환한다
-  $$("#keyDlg .prov-seg [data-prov]").forEach((b) => (b.onclick = () => {
-    const p = b.dataset.prov;
-    if (p !== getProvider() && hasAnyKey(p)) {
-      lset(STORE.provider, p);
-      silentKeyCheck();
-      toast(`${PROV_LABEL[p]}(으)로 전환했습니다.`);
-    }
-    setDlgProv(p);
-    setTimeout(() => keyInputOf(p).focus(), 30);
-  }));
-  $("#geminiModel").onchange = () => { if (getKey("gemini") || server.gemini) { lset(STORE.geminiModel, $("#geminiModel").value); if (getProvider() === "gemini") setKeyState(keyState); } };
-  $("#opModelsBtn").onclick = () => loadOnePortModels(false);
+  // 키가 이미 있으면 모델만 바꿔도 바로 적용한다
+  $("#geminiModel").onchange = () => { if (hasAnyKey()) { lset(STORE.model, modelInput() === DEFAULT_MODEL ? "" : modelInput()); setKeyState(keyState); } };
+  $("#geminiModelsBtn").onclick = loadGeminiModels;
   $("#keyTest").onclick = async () => {
-    const p = dlgProv, k = keyInputOf(p).value.trim();
-    if (!k && !server[p]) { showTest("bad", "키를 먼저 붙여넣으세요.", p === "gemini" ? "‘Gemini 키 발급 방법’을 따라 AI Studio에서 키를 만들 수 있습니다." : "원포트에서 발급한 sk-so- 키를 붙여넣으세요."); return keyInputOf(p).focus(); }
+    const k = input.value.trim();
+    if (!k && !server.key) { showTest("bad", "키를 먼저 붙여넣으세요.", "‘Gemini 키 발급 방법’을 따라 AI Studio에서 키를 만들 수 있습니다."); return input.focus(); }
     $("#keyTest").disabled = true;
-    await testKey(p, k, modelInputOf(p));
+    await testKey(k, modelInput());
     $("#keyTest").disabled = false;
   };
   $("#keySave").onclick = async () => {
-    const p = dlgProv, input = keyInputOf(p), k = input.value.trim(), model = modelInputOf(p);
-    const saveModel = () => lset(p === "oneport" ? STORE.oneportModel : STORE.geminiModel, p === "oneport" && model === server.oneportModel ? "" : model);
+    const k = input.value.trim(), model = modelInput();
+    const saveModel = () => lset(STORE.model, model === DEFAULT_MODEL ? "" : model);
     if (!k) {
-      if (server[p]) { storeKey(p, ""); saveModel(); lset(STORE.provider, p); $("#keyDlg").close(); setKeyState("unknown"); silentKeyCheck(); return toast(`서버(.env)의 ${PROV_LABEL[p]} 키를 사용합니다.`); }
+      if (server.key) { storeKey(""); saveModel(); $("#keyDlg").close(); setKeyState("unknown"); silentKeyCheck(); return toast("서버(.env)의 Gemini 키를 사용합니다."); }
       showTest("bad", "키를 먼저 붙여넣으세요.", "");
       return input.focus();
     }
     const btn = $("#keySave");
     btn.disabled = true; btn.textContent = "확인 중…";
-    const ok = await testKey(p, k, model);
+    const ok = await testKey(k, model);
     btn.disabled = false; btn.textContent = "테스트 후 저장";
     if (!ok) return;
-    storeKey(p, k, $('input[name="keep"]:checked').value);
+    storeKey(k, $('input[name="keep"]:checked').value);
     saveModel();
-    lset(STORE.provider, p);
     setKeyState("ok");
     setTimeout(() => $("#keyDlg").close(), 700);
-    toast(`${PROV_LABEL[p]} 키를 저장했습니다. 이제 ${PROV_LABEL[p]}로 AI 분석을 시작할 수 있어요.`);
+    toast(`Gemini 키를 저장했습니다. 이제 ${model}(으)로 AI 분석을 시작할 수 있어요.`);
   };
   $("#keyClear").onclick = () => {
-    if (!getKey("gemini") && !getKey("oneport") && !$("#keyInput").value && !$("#opKeyInput").value) return toast("저장된 키가 없습니다.");
-    if (!confirm("이 브라우저에 저장된 Gemini·원포트 API 키를 모두 삭제할까요?")) return;
-    storeKey("gemini", ""); storeKey("oneport", "");
-    $("#keyInput").value = ""; $("#opKeyInput").value = "";
+    if (!getKey() && !input.value) return toast("저장된 키가 없습니다.");
+    if (!confirm("이 브라우저에 저장된 Gemini API 키를 삭제할까요?")) return;
+    storeKey("");
+    input.value = "";
     updateFmt();
     $("#testBox").hidden = true;
     setKeyState(hasAnyKey() ? "unknown" : "none");
-    toast("저장된 API 키를 모두 삭제했습니다.");
+    toast("저장된 API 키를 삭제했습니다.");
   };
 }
 
-// 페이지를 열 때 조용히 연결 상태 확인. 원포트는 생성 요청 대신 무료인 모델 목록 조회로 확인한다
+// 페이지를 열 때 조용히 연결 상태 확인
 async function silentKeyCheck() {
   if (!hasAnyKey()) return setKeyState("none");
   setKeyState("unknown");
   try {
-    const p = getProvider();
-    const res = await fetch(p === "oneport" ? "/api/oneport-models" : "/api/test-key", { method: "POST", headers: { "Content-Type": "application/json", ...authHeaders(p) }, body: "{}" });
-    if (p !== getProvider()) return;
-    setKeyState(res.ok ? "ok" : p === "oneport" && ![401, 403].includes(res.status) ? "unknown" : "bad");
+    const res = await fetch("/api/test-key", { method: "POST", headers: { "Content-Type": "application/json", ...authHeaders() }, body: "{}" });
+    setKeyState(res.ok ? "ok" : "bad");
   } catch { setKeyState("unknown"); }
 }
-
 // ---------------- 테마 ----------------
 function initTheme() {
   const btn = $("#themeBtn");
@@ -498,7 +460,7 @@ function syncRunBtn() {
 
 async function runAll() {
   if (!S.recordText.trim()) return toast("전송할 생기부 데이터가 없습니다.", true);
-  if (!hasAnyKey()) { toast(`먼저 ${PROV_LABEL[getProvider()]} API 키를 설정하세요.`); return openKeyDialog(); }
+  if (!hasAnyKey()) { toast("먼저 Gemini API 키를 설정하세요."); return openKeyDialog(); }
   if (S.questions.length && !confirm("기존 질문을 새로 생성한 질문으로 바꿉니다. 계속할까요?")) return;
   runReview();
   runQuestions();
@@ -622,7 +584,7 @@ function renderData() {
     <div class="card sec send-box">
       <div class="sec-head"><h3>AI로 전송될 텍스트</h3><span class="sub" id="sendLen">${S.recordText.length.toLocaleString()}자</span>
         <div class="right"><button class="btn-ghost sm" id="restoreText" type="button">${icon("refresh")}원래대로</button></div></div>
-      <p class="hint" style="text-align:left;margin:-6px 0 10px">전송 전에 확인하고, 빼고 싶은 내용은 직접 지우거나 고칠 수 있습니다. 이 텍스트만 ${PROV_LABEL[getProvider()]}(으)로 전송됩니다.</p>
+      <p class="hint" style="text-align:left;margin:-6px 0 10px">전송 전에 확인하고, 빼고 싶은 내용은 직접 지우거나 고칠 수 있습니다. 이 텍스트만 Gemini로 전송됩니다.</p>
       <textarea class="input mono" id="sendText" spellcheck="false">${esc(S.recordText)}</textarea>
     </div>`;
   $("#sendText").oninput = (e) => { S.recordText = e.target.value; $("#sendLen").textContent = `${S.recordText.length.toLocaleString()}자`; };
@@ -1273,11 +1235,10 @@ async function init() {
   document.addEventListener("click", (e) => { const b = e.target.closest("[data-export]"); if (b) { const [k, f] = b.dataset.export.split(":"); runExport(k, f, b); } });
   try {
     const h = await fetch("/api/health").then((r) => r.json());
-    server.gemini = !!h.keyConfigured;
-    server.oneport = !!h.oneport?.keyConfigured;
-    if (h.oneport?.model) server.oneportModel = h.oneport.model;
-    $("#geminiModel").insertAdjacentHTML("beforeend", (h.models || []).map((m) => `<option value="${esc(m)}">${esc(m)}</option>`).join(""));
-    $("#opModelList").innerHTML = `<option value="${esc(server.oneportModel)}"></option>`;
+    server.key = !!h.keyConfigured;
+    if (h.model) server.model = h.model;
+    if (Array.isArray(h.models) && h.models.length) server.models = h.models;
+    fillModels([]);
   } catch {}
   silentKeyCheck();
 }
