@@ -493,8 +493,16 @@ function parseBehavior(chunks) {
 const EXTRA_HEADER = /^(학년|수업일수|결석일수|결석|지각|조퇴|결과|질병|미인정|기타|특기사항|과목또는영역|과목|영역|독서활동상황|출결상황|도서명|저자|\(?학기\)?)$/;
 function parseGradeText(chunks, kind) {
   const out = [];
+  // 출결 표는 '특기사항' 열(맨 오른쪽)만 서술형이다. 머리줄에서 그 열의 x 위치를 찾아
+  // 왼쪽 칸(지각·조퇴처럼 한 글자씩 쪼개진 머리글, 일수 숫자)은 모두 버린다.
+  let specX = null;
+  const isHeadTok = (flat) => EXTRA_HEADER.test(flat) || (kind === "attendance" && /^[가-힣]$/.test(flat));
   for (const ch of chunks) {
-    const body = ch.lines.filter((l) => !l.items.every((i) => EXTRA_HEADER.test(i.str.replace(/\s/g, ""))));
+    if (kind === "attendance") {
+      const head = ch.lines.flatMap((l) => l.items).find((i) => i.str.replace(/\s/g, "") === "특기사항");
+      if (head) specX = head.x;
+    }
+    const body = ch.lines.filter((l) => !l.items.every((i) => isHeadTok(i.str.replace(/\s/g, ""))));
     if (!body.length) continue;
     const labels = [];
     const content = [];
@@ -504,6 +512,7 @@ function parseGradeText(chunks, kind) {
         const flat = it.str.replace(/\s/g, "");
         if (it.x < 60 && /^[1-3]$/.test(flat)) { labels.push({ grade: Number(flat), y: it.y }); continue; }
         if (EXTRA_HEADER.test(flat)) continue;
+        if (kind === "attendance" && specX != null && it.x < specX - 40) continue;
         // 출결의 숫자 칸(일수·횟수, '.') 은 버리고 글자만 남긴다
         if (kind === "attendance" && !/[가-힣A-Za-z]/.test(flat)) continue;
         keep.push(it);
