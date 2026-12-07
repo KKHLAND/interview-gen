@@ -42,6 +42,9 @@ export function normalizeRecord(obj, source) {
     }).filter((g) => g.subject || g.group),
     seteuk: arr(obj.seteuk).map((s) => ({ grade: num(s.grade) ?? 0, kind: str(s.kind) || "일반", subject: str(s.subject) || "개인별 세특", text: S(s.text) })).filter((s) => s.text),
     behavior: arr(obj.behavior).map((b) => ({ grade: num(b.grade) ?? 0, text: S(b.text) })).filter((b) => b.text),
+    // 점검 모드 전용 영역 (면접 모드에서는 AI로 보내지 않음)
+    attendance: arr(obj.attendance).map((b) => ({ grade: num(b.grade) ?? 0, text: S(b.text) })).filter((b) => b.text),
+    reading: arr(obj.reading).map((b) => ({ grade: num(b.grade) ?? 0, text: S(b.text) })).filter((b) => b.text),
   };
   r.meta = { pages: num(obj.meta?.pages) ?? 0, masked: stats.masked, warnings: [], source };
   return r;
@@ -64,7 +67,10 @@ export function textRecord(text, source) {
 // ---------- JSON ----------
 export function recordToJSON(r) {
   const { creative, grades, seteuk, behavior } = r;
-  return JSON.stringify({ format: FORMAT_ID, version: 1, exportedAt: new Date().toISOString().slice(0, 10), creative, grades, seteuk, behavior, meta: { pages: r.meta?.pages ?? 0 } }, null, 2);
+  const extra = {};
+  if (r.attendance?.length) extra.attendance = r.attendance;
+  if (r.reading?.length) extra.reading = r.reading;
+  return JSON.stringify({ format: FORMAT_ID, version: 1, exportedAt: new Date().toISOString().slice(0, 10), creative, grades, seteuk, behavior, ...extra, meta: { pages: r.meta?.pages ?? 0 } }, null, 2);
 }
 
 export function jsonToRecord(text, source = "json") {

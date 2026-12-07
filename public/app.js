@@ -1,5 +1,6 @@
 import * as pdfjsLib from "/vendor/pdf.min.mjs";
-import { parseSaenggibu, recordToText } from "/parser.js";
+import { parseSaenggibu, recordToText, inspectText } from "/parser.js";
+import { runRules, inspectEntries, parseCustomTerms, DEFAULT_TERMS, LEVELS, INSPECT_AREAS } from "/inspect-rules.js";
 import { makeOcr } from "/ocr.js";
 import { toPrintHtml, toText, toDocx, toHwpx } from "/exporters.js";
 import { recordCount, recordToJSON, jsonToRecord, recordToMarkdown, markdownToRecord, recordToWorkbook, workbookToRecord } from "/formats.js";
@@ -72,7 +73,12 @@ const S = {
   practice: null,
   tab: "data",
   edit: { fmt: "md", draft: null }, // 파일로 저장·편집 카드 (draft: 사용자가 고친 내용, null이면 레코드에서 새로 생성)
+  mode: null, // "inspect"(생기부 점검) | "interview"(면접 준비)
+  inspectText: "", // 점검용 AI 전송 텍스트 (서술형 + 출결 특기사항 + 독서)
+  inspect: null, // 점검 결과 (newInspect 참고)
 };
+const newInspect = () => ({ rule: [], ai: [], overview: "", state: "idle", progress: 0, error: "", ranAt: null, filter: { level: "all", area: "all", source: "all", q: "", hideDone: false } });
+S.inspect = newInspect();
 
 // ---------------- 유틸 ----------------
 const $ = (s, el = document) => el.querySelector(s);
@@ -185,6 +191,7 @@ function setKeyState(s) {
   const hint = $("#runHint");
   if (hint) hint.innerHTML = hasAnyKey() ? `생기부 리뷰와 맞춤 면접 질문을 동시에 만듭니다. <span style="color:var(--text-3)">(Gemini · ${esc(m)})</span>` : `먼저 <a href="#" id="hintKey">API 키를 설정</a>하세요.`;
   $("#hintKey")?.addEventListener("click", (e) => { e.preventDefault(); openKeyDialog(); });
+  syncInspectBtn();
 }
 
 function keyFormat(k) {
@@ -393,12 +400,15 @@ async function handleFile(file) {
     }
     if (!recordCount(record) && !record.rawText?.trim()) throw new Error("파일에서 읽을 내용이 없습니다.");
     loadRecord(record);
-    $("#landing").hidden = true;
-    $("#workspace").hidden = false;
     $("#fileInput").value = "";
     guessMajor(record);
-    setTab("data");
-    renderAll();
+    // 업로드 후에는 점검/면접 중 무엇을 할지 먼저 고른다
+    S.mode = null;
+    $("#landing").hidden = true;
+    $("#workspace").hidden = true;
+    $("#modePick").hidden = false;
+    const extra = [record.attendance?.length ? "출결 특기사항" : "", record.reading?.length ? "독서" : ""].filter(Boolean);
+    $("#modeFileMeta").textContent = `${$("#fileMeta").textContent}${extra.length ? ` · ${extra.join("·")} 포함` : ""}`;
     window.scrollTo({ top: 0 });
   } catch (e) {
     console.error(e);
@@ -412,8 +422,9 @@ const SOURCE_LABEL = { pdf: "PDF", json: "JSON", md: "MD", xlsx: "엑셀", csv: 
 function loadRecord(record, { keepResults = false } = {}) {
   S.record = record;
   S.recordText = recordToText(record);
+  S.inspectText = inspectText(record);
   S.edit = { fmt: S.edit?.fmt || "md", draft: null };
-  if (!keepResults) Object.assign(S, { review: null, reviewState: "idle", questions: [], qState: "idle", uni: null, uniState: "idle", practice: null });
+  if (!keepResults) Object.assign(S, { review: null, reviewState: "idle", questions: [], qState: "idle", uni: null, uniState: "idle", practice: null, inspect: newInspect() });
   // 파일명에는 학생 이름이 들어가는 경우가 많아 표시하지 않는다
   const src = SOURCE_LABEL[record.meta.source] || "파일";
   $("#fileMeta").textContent = recordCount(record)
@@ -444,11 +455,42 @@ function initSide() {
   }));
   $("#basicChk").onchange = (e) => (S.opts.basic = e.target.checked);
   $("#runBtn").onclick = runAll;
-  $("#resetBtn").onclick = () => {
-    if (S.questions.length && !confirm("현재 결과가 모두 사라집니다. 다른 파일을 올릴까요?")) return;
-    S.record = null; S.recordText = "";
-    $("#workspace").hidden = true; $("#landing").hidden = false; $("#dzStatus").hidden = true;
+  const goLanding = () => {
+    if ((S.questions.length || S.inspect.rule.length || S.inspect.ai.length) && !confirm("현재 결과가 모두 사라집니다. 다른 파일을 올릴까요?")) return;
+    S.record = null; S.recordText = ""; S.inspectText = ""; S.mode = null; S.inspect = newInspect();
+    $("#workspace").hidden = true; $("#modePick").hidden = true; $("#landing").hidden = false; $("#dzStatus").hidden = true;
   };
+  $("#resetBtn").onclick = goLanding;
+  $("#modeBack").onclick = (e) => { e.preventDefault(); goLanding(); };
+  $$("#modePick [data-mode]").forEach((b) => (b.onclick = () => enterMode(b.dataset.mode)));
+  $("#modeSeg").onclick = (e) => { const b = e.target.closest("button"); if (b && b.dataset.v !== S.mode) enterMode(b.dataset.v); };
+
+  // 점검 설정: 추가 지침·학교 고유 명칭은 이 브라우저에 저장한다
+  const guide = $("#inspectGuide"), terms = $("#customTerms");
+  guide.value = lget("inspect_guide");
+  terms.value = lget("inspect_terms") || DEFAULT_TERMS;
+  guide.oninput = () => lset("inspect_guide", guide.value);
+  let termTimer;
+  terms.oninput = () => {
+    lset("inspect_terms", terms.value === DEFAULT_TERMS ? "" : terms.value);
+    clearTimeout(termTimer);
+    termTimer = setTimeout(() => { if (S.record && S.mode === "inspect") { runRuleCheck(); renderInspect(); } }, 600);
+  };
+  $("#inspectBtn").onclick = runInspectAI;
+}
+
+// 기능(모드) 전환: 점검 ↔ 면접. 같은 파일·추출 데이터를 그대로 쓴다
+function enterMode(m) {
+  S.mode = m;
+  $("#modePick").hidden = true; $("#landing").hidden = true; $("#workspace").hidden = false;
+  $$("#modeSeg button").forEach((b) => b.classList.toggle("on", b.dataset.v === m));
+  $("#sideInspect").hidden = m !== "inspect";
+  $("#sideInterview").hidden = m !== "interview";
+  $$(".tabs button[data-mode]").forEach((b) => (b.hidden = b.dataset.mode !== m));
+  if (m === "inspect" && !S.inspect.ranAt) runRuleCheck();
+  renderAll();
+  setTab(m === "inspect" ? "inspect" : "data");
+  window.scrollTo({ top: 0 });
 }
 
 function busy() { return S.reviewState === "loading" || S.qState === "loading"; }
@@ -533,8 +575,10 @@ function renderTabs() {
   dot("review", S.reviewState === "loading");
   dot("questions", S.qState === "loading");
   dot("univ", S.uniState === "loading");
+  dot("inspect", S.inspect.state === "loading");
+  $("#iCount").textContent = allInspectItems().filter((x) => !x.ignored).length;
 }
-function renderAll() { renderData(); renderReview(); renderQuestions(); renderPractice(); renderUniv(); renderTabs(); syncRunBtn(); }
+function renderAll() { renderData(); renderInspect(); renderReview(); renderQuestions(); renderPractice(); renderUniv(); renderTabs(); syncRunBtn(); syncInspectBtn(); }
 
 // ---------------- 패널: 추출 데이터 ----------------
 function rankColor(r) {
@@ -565,6 +609,9 @@ function renderData() {
     <td>${g.rank ? `<span class="rank" ${rankColor(g.rank)}>${g.rank}</span>` : g.distribution ? `<small>${esc(g.distribution)}</small>` : "-"}</td></tr>`).join("");
   const seteukHtml = r.seteuk.map((s) => `<div class="entry"><div class="entry-h"><span class="badge accent">${s.grade}학년</span>${esc(s.subject)}${s.kind !== "일반" ? `<span class="badge">${esc(s.kind)}</span>` : ""}</div><p>${esc(s.text)}</p></div>`).join("");
   const behHtml = r.behavior.map((b) => `<div class="entry"><div class="entry-h"><span class="badge accent">${b.grade}학년</span>행동특성 및 종합의견</div><p>${esc(b.text)}</p></div>`).join("");
+  const inspecting = S.mode === "inspect";
+  const gradeEntries = (arr, label) => arr.map((b) => `<div class="entry"><div class="entry-h">${b.grade ? `<span class="badge accent">${b.grade}학년</span>` : ""}${label}</div><p>${esc(b.text)}</p></div>`).join("") || `<p class="hint">찾은 기록이 없습니다.</p>`;
+  const sendText = inspecting ? S.inspectText : S.recordText;
   const acc = (title, n, body, open = false) => `<details class="acc" ${open ? "open" : ""}><summary>${title}<span class="badge">${n}</span><span class="chev">${icon("chev")}</span></summary><div class="acc-body">${body}</div></details>`;
 
   const structured = recordCount(r) > 0;
@@ -579,16 +626,19 @@ function renderData() {
       ${acc("교과 성적", r.grades.length, `<div class="tbl-wrap"><table class="tbl"><thead><tr><th>학년-학기</th><th>구분</th><th>교과</th><th>과목</th><th>학점</th><th>원점수/평균(표준편차)</th><th>성취도(수강자)</th><th>등급/분포</th></tr></thead><tbody>${gradeRows}</tbody></table></div>`)}
       ${acc("세부능력 및 특기사항", r.seteuk.length, seteukHtml)}
       ${acc("행동특성 및 종합의견", r.behavior.length, behHtml)}
+      ${inspecting ? acc("출결상황 특기사항 <small class='muted'>점검 전용</small>", (r.attendance || []).length, gradeEntries(r.attendance || [], "출결 특기사항")) : ""}
+      ${inspecting ? acc("독서활동상황 <small class='muted'>점검 전용</small>", (r.reading || []).length, gradeEntries(r.reading || [], "독서활동상황")) : ""}
     </div>
     ${editCardHtml()}` : ""}
     <div class="card sec send-box">
-      <div class="sec-head"><h3>AI로 전송될 텍스트</h3><span class="sub" id="sendLen">${S.recordText.length.toLocaleString()}자</span>
+      <div class="sec-head"><h3>${inspecting ? "AI 정밀 점검에 전송될 텍스트" : "AI로 전송될 텍스트"}</h3><span class="sub" id="sendLen">${sendText.length.toLocaleString()}자</span>
         <div class="right"><button class="btn-ghost sm" id="restoreText" type="button">${icon("refresh")}원래대로</button></div></div>
-      <p class="hint" style="text-align:left;margin:-6px 0 10px">전송 전에 확인하고, 빼고 싶은 내용은 직접 지우거나 고칠 수 있습니다. 이 텍스트만 Gemini로 전송됩니다.</p>
-      <textarea class="input mono" id="sendText" spellcheck="false">${esc(S.recordText)}</textarea>
+      <p class="hint" style="text-align:left;margin:-6px 0 10px">${inspecting ? "점검에는 성적표 숫자를 빼고 서술형 영역과 출결 특기사항·독서만 보냅니다. 규칙 점검은 위 추출 데이터로 하고, 이 텍스트는 AI 정밀 점검에만 쓰입니다." : "전송 전에 확인하고, 빼고 싶은 내용은 직접 지우거나 고칠 수 있습니다. 이 텍스트만 Gemini로 전송됩니다."}</p>
+      <textarea class="input mono" id="sendText" spellcheck="false">${esc(sendText)}</textarea>
     </div>`;
-  $("#sendText").oninput = (e) => { S.recordText = e.target.value; $("#sendLen").textContent = `${S.recordText.length.toLocaleString()}자`; };
-  $("#restoreText").onclick = () => { S.recordText = recordToText(S.record); $("#sendText").value = S.recordText; $("#sendLen").textContent = `${S.recordText.length.toLocaleString()}자`; toast("추출 원본으로 되돌렸습니다."); };
+  const key = inspecting ? "inspectText" : "recordText";
+  $("#sendText").oninput = (e) => { S[key] = e.target.value; $("#sendLen").textContent = `${S[key].length.toLocaleString()}자`; };
+  $("#restoreText").onclick = () => { S[key] = (inspecting ? inspectText : recordToText)(S.record); $("#sendText").value = S[key]; $("#sendLen").textContent = `${S[key].length.toLocaleString()}자`; toast("추출 원본으로 되돌렸습니다."); };
   if (structured) bindEditCard();
 }
 
@@ -636,6 +686,9 @@ function parseDraft() {
   if (!recordCount(r)) throw new Error(`${EDIT_FMT[S.edit.fmt].label} 내용에서 6개 영역을 찾지 못했습니다. 영역 제목(##, ###)이나 키 이름을 확인하세요.`);
   r.meta.source = S.record.meta.source;
   r.meta.pages = S.record.meta.pages;
+  // MD·JSON 편집 카드에 없는 점검 전용 영역(출결 특기사항·독서)은 그대로 유지
+  if (!r.attendance?.length) r.attendance = S.record.attendance || [];
+  if (!r.reading?.length) r.reading = S.record.reading || [];
   return r;
 }
 
@@ -663,6 +716,7 @@ function bindEditCard() {
       const hasResults = S.questions.length || S.review;
       loadRecord(r, { keepResults: true });
       S.edit = { fmt, draft: null };
+      if (S.mode === "inspect") { runRuleCheck(); renderInspect(); renderTabs(); }
       renderData();
       toast(hasResults ? "편집 내용을 적용했습니다. 새 내용으로 분석하려면 ‘다시 분석 · 생성’을 누르세요." : "편집 내용을 적용했습니다. AI 전송 텍스트도 새로 만들었습니다.");
     } catch (err) { toast(err.message, true); }
@@ -685,6 +739,263 @@ function weightedRank(rows) {
   let s = 0, c = 0;
   for (const g of rows) if (g.rank && g.credits) { s += g.rank * g.credits; c += g.credits; }
   return c ? s / c : null;
+}
+
+// ---------------- 패널: 생기부 점검 ----------------
+const I_AREA_LABEL = { 출결상황: "출결", 자율활동: "자율", 동아리활동: "동아리", 진로활동: "진로", 세부능력및특기사항: "세특", 독서활동상황: "독서", 행동특성및종합의견: "행특", 기타: "기타" };
+const LEVEL_CLS = { 위반: "bad", 주의: "warn", 확인: "info" };
+const itemKey = (x) => [x.source, x.area, x.grade, x.subject, x.category, x.quote].join("|");
+const allInspectItems = () => [...S.inspect.rule, ...S.inspect.ai];
+
+// 규칙 점검: 추출 데이터로 즉시 실행. 다시 돌려도 '처리 완료'·'제외' 표시는 유지한다
+function runRuleCheck() {
+  if (!S.record) return;
+  const prev = new Map(S.inspect.rule.map((x) => [itemKey(x), x]));
+  S.inspect.rule = runRules(S.record, { customTerms: parseCustomTerms($("#customTerms").value) }).map((x) => {
+    const p = prev.get(itemKey(x));
+    return p ? { ...x, done: p.done, ignored: p.ignored } : x;
+  });
+  S.inspect.ranAt = new Date();
+}
+
+function syncInspectBtn() {
+  const b = $("#inspectBtn"); if (!b) return;
+  const loading = S.inspect.state === "loading";
+  b.disabled = loading;
+  b.innerHTML = loading ? `${icon("sparkle")}AI가 점검하는 중…` : `${icon("sparkle")}${S.inspect.state === "done" ? "AI 정밀 점검 다시" : "AI 정밀 점검"}`;
+  const h = $("#inspectHint");
+  if (h && !loading) h.innerHTML = hasAnyKey()
+    ? `규칙 점검은 바로 끝납니다. AI 정밀 점검은 문맥·오타·어법까지 봅니다. <span style="color:var(--text-3)">(Gemini · ${esc(getModel())})</span>`
+    : `규칙 점검은 키 없이 됩니다. AI 정밀 점검은 <a href="#" id="hintKey2">API 키 설정</a> 후 사용하세요.`;
+  $("#hintKey2")?.addEventListener("click", (e) => { e.preventDefault(); openKeyDialog(); });
+}
+
+// AI가 돌려준 항목 중 규칙 점검과 같은 구절을 지적한 것은 뺀다
+function dedupeAi(items) {
+  const rules = S.inspect.rule;
+  const n = (s) => String(s || "").replace(/\s/g, "");
+  return items.filter((a) => {
+    const q = n(a.quote);
+    if (!q) return false;
+    return !rules.some((r) => r.area === a.area && (r.grade === a.grade || !a.grade) && r.category !== "영문 표기" && (q.includes(n(r.quote)) || n(r.quote).includes(q)) && n(r.quote).length >= 2);
+  });
+}
+
+async function runInspectAI() {
+  if (!S.inspectText.trim()) return toast("점검할 생기부 데이터가 없습니다.", true);
+  if (!hasAnyKey()) { toast("먼저 Gemini API 키를 설정하세요."); return openKeyDialog(); }
+  if (S.inspect.ai.length && !confirm("기존 AI 점검 결과를 새 결과로 바꿉니다. 계속할까요?")) return;
+  const I = S.inspect;
+  I.state = "loading"; I.progress = 0; I.error = "";
+  setTab("inspect"); renderInspect(); renderTabs(); syncInspectBtn();
+  try {
+    const ruleHits = I.rule.filter((x) => !x.ignored).map((x) => `${x.grade || ""}학년 ${I_AREA_LABEL[x.area] || x.area}${x.subject ? " " + x.subject : ""} · ${x.category}: ${x.quote}`);
+    const res = await fetch("/api/inspect", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...authHeaders() },
+      body: JSON.stringify({ record: S.inspectText, instructions: $("#inspectGuide").value, ruleHits }),
+    });
+    if (!res.ok) { const d = await res.json().catch(() => ({})); if (d.needKey) openKeyDialog(); throw new Error(d.error || `요청 실패 (${res.status})`); }
+    const reader = res.body.getReader();
+    const dec = new TextDecoder();
+    let buf = "", result = null;
+    while (!result) {
+      const r = await reader.read();
+      if (r.done) break;
+      buf += dec.decode(r.value, { stream: true });
+      let nl;
+      while ((nl = buf.indexOf("\n")) >= 0) {
+        const line = buf.slice(0, nl).trim(); buf = buf.slice(nl + 1);
+        if (!line) continue;
+        const ev = JSON.parse(line);
+        if (ev.type === "progress") { I.progress = ev.count; const t = $("#iProgText"); if (t) t.textContent = `문제 구절 ${ev.count}건 정리 중…`; }
+        else if (ev.type === "done") result = ev;
+        else if (ev.type === "error") throw new Error(ev.message);
+      }
+    }
+    if (!result) throw new Error("AI 응답이 끊겼습니다. 다시 시도해 주세요.");
+    const levels = new Set(LEVELS);
+    I.ai = dedupeAi(result.items || []).map((x, i) => ({
+      ...x, id: `a${i + 1}`, source: "AI", level: levels.has(x.level) ? x.level : "확인",
+      grade: Number(x.grade) || 0, subject: x.subject || "", context: "",
+    }));
+    I.overview = result.overview || "";
+    I.state = "done";
+    toast(`AI 정밀 점검에서 ${I.ai.length}건을 더 찾았습니다.`);
+  } catch (e) {
+    I.state = "error"; I.error = e.message;
+  }
+  renderInspect(); renderTabs(); syncInspectBtn();
+}
+
+function inspectFiltered() {
+  const f = S.inspect.filter, q = f.q.trim();
+  return allInspectItems().filter((x) => (f.level === "all" || x.level === f.level) && (f.area === "all" || x.area === f.area) &&
+    (f.source === "all" || x.source === f.source) && (!f.hideDone || (!x.done && !x.ignored)) &&
+    (!q || [x.quote, x.category, x.problem, x.subject, x.fix].join(" ").includes(q)))
+    .sort((a, b) => LEVELS.indexOf(a.level) - LEVELS.indexOf(b.level) || INSPECT_AREAS.indexOf(a.area) - INSPECT_AREAS.indexOf(b.area) || a.grade - b.grade);
+}
+
+// 원문에서 지적 구절을 찾아 강조한다 (못 찾으면 그대로)
+function highlight(text, quotes) {
+  // 원문 위치 구간을 모아 겹치는 구간을 합친 뒤 한 번에 감싼다 (중첩 <mark> 방지)
+  const spans = [];
+  for (const q of new Set(quotes.filter(Boolean))) {
+    let i = text.indexOf(q);
+    while (i >= 0) { spans.push([i, i + q.length]); i = text.indexOf(q, i + q.length); }
+  }
+  spans.sort((a, b) => a[0] - b[0]);
+  const merged = [];
+  for (const s of spans) { const l = merged[merged.length - 1]; if (l && s[0] <= l[1]) l[1] = Math.max(l[1], s[1]); else merged.push([...s]); }
+  let html = "", pos = 0;
+  for (const [a, b] of merged) { html += esc(text.slice(pos, a)) + `<mark>${esc(text.slice(a, b))}</mark>`; pos = b; }
+  return html + esc(text.slice(pos));
+}
+function entryOf(x) {
+  return inspectEntries(S.record || {}).find((e) => e.area === x.area && (!x.grade || e.grade === x.grade) && (!x.subject || e.subject === x.subject || e.subject.replace(/\s/g, "") === x.subject.replace(/\s/g, "")))
+    || inspectEntries(S.record || {}).find((e) => e.area === x.area && e.text.includes(x.quote));
+}
+const where = (x) => [x.grade ? `${x.grade}학년` : "", I_AREA_LABEL[x.area] || x.area, x.subject].filter(Boolean).join(" · ");
+
+function iCard(x) {
+  const ctxHtml = x.context ? highlight(x.context, [x.quote]) : "";
+  return `<article class="card icard lv-${LEVEL_CLS[x.level]} ${x.done ? "done" : ""} ${x.ignored ? "ignored" : ""}" data-id="${x.id}">
+    <div class="q-meta">
+      <span class="lv ${LEVEL_CLS[x.level]}">${esc(x.level)}</span>
+      <b class="icat">${esc(x.category)}</b>
+      <span class="badge">${esc(where(x))}</span>
+      <span class="src-tag ${x.source === "AI" ? "ai" : ""}">${x.source === "AI" ? "AI" : "규칙"}</span>
+      <span class="grow"></span>
+      <label class="chk"><input type="checkbox" data-act="done" ${x.done ? "checked" : ""}/>처리 완료</label>
+    </div>
+    <p class="iquote">${ctxHtml || `<mark>${esc(x.quote)}</mark>`}</p>
+    <p class="iprob">${esc(x.problem)}</p>
+    <div class="ifix"><span>${icon("wand")}수정 방향</span><p>${esc(x.fix)}</p></div>
+    <div class="q-actions">
+      <small class="basis">${icon("book")}${esc(x.basis)}</small>
+      <span class="grow"></span>
+      <button class="btn-ghost sm" data-act="orig" type="button">원문 보기</button>
+      <button class="btn-ghost sm" data-act="ignore" type="button">${x.ignored ? "제외 취소" : "해당 없음(제외)"}</button>
+    </div>
+    <div class="iorig" hidden></div>
+  </article>`;
+}
+
+function renderInspect() {
+  const p = $("#panel-inspect"); if (!p) return;
+  if (!S.record) { p.innerHTML = ""; return; }
+  const I = S.inspect;
+  const all = allInspectItems().filter((x) => !x.ignored);
+  const cnt = (lv) => all.filter((x) => x.level === lv).length;
+  const doneN = all.filter((x) => x.done).length;
+  const list = inspectFiltered();
+  const areas = INSPECT_AREAS.filter((a) => allInspectItems().some((x) => x.area === a));
+
+  const aiBlock = I.state === "loading"
+    ? `<div class="card progress"><b>AI 정밀 점검 중</b><div class="bar indet"><div></div></div><p id="iProgText">${I.progress ? `문제 구절 ${I.progress}건 정리 중…` : "모든 문장을 기재요령·표현 규정·맞춤법 기준으로 읽는 중…"}</p><small>기록 분량에 따라 1~3분 걸릴 수 있습니다. 그동안 아래 규칙 점검 결과를 먼저 확인하세요.</small></div>`
+    : I.state === "error" ? `<div class="card warnbox">${icon("alert")} AI 정밀 점검 실패: ${esc(I.error)} <button class="btn-ghost sm" id="iRetry" type="button">${icon("refresh")}다시 시도</button></div>`
+    : I.overview ? `<div class="card sec"><div class="sec-head"><h3>${icon("sparkle")}AI 점검 총평</h3><span class="sub">AI 추가 발견 ${I.ai.length}건</span></div><p style="margin:0;color:var(--text-2)">${esc(I.overview)}</p></div>`
+    : `<div class="card ai-cta"><div><b>AI 정밀 점검으로 더 찾아보기</b><p>규칙으로는 못 잡는 문맥상 문제(돌려 쓴 대회·수상, 과장·단순 나열, 학생이 쓴 듯한 문장, 영역 부적합)와 <b>오타·맞춤법·어법·비문</b>을 찾습니다. 왼쪽 ‘추가 점검 지침’도 함께 적용됩니다.</p></div><button class="btn-primary" id="iRunAi" type="button">${icon("sparkle")}AI 정밀 점검</button></div>`;
+
+  p.innerHTML = `
+    <div class="card i-summary">
+      <div class="i-stats">
+        <div class="i-stat bad"><small>위반</small><b>${cnt("위반")}</b><em>기재 불가</em></div>
+        <div class="i-stat warn"><small>주의</small><b>${cnt("주의")}</b><em>수정 권장</em></div>
+        <div class="i-stat info"><small>확인</small><b>${cnt("확인")}</b><em>사람이 판단</em></div>
+        <div class="i-stat"><small>처리 완료</small><b id="iDoneN">${doneN}<span>/${all.length}</span></b><em>체크한 항목</em></div>
+      </div>
+      <div class="i-actions">
+        <button class="btn-ghost sm" id="iRerun" type="button">${icon("refresh")}규칙 점검 다시</button>
+        <button class="btn-ghost sm" id="iXlsx" type="button">${icon("download")}엑셀(.xlsx)로 내보내기</button>
+      </div>
+      <p class="hint" style="text-align:left;margin:8px 0 0">규칙 점검 ${I.rule.length}건${I.state === "done" ? ` · AI 정밀 점검 ${I.ai.length}건` : ""} · 기준: 2026학년도 기재요령(고등학교)·현장점검 도움자료·학교 표현 규정. 자동 점검은 보조 도구이니 최종 판단은 원본(NEIS)으로 확인하세요.</p>
+    </div>
+    ${aiBlock}
+    <div class="card q-toolbar">
+      <div class="cat-filter" id="iLevel">
+        <button type="button" data-lv="all" class="${I.filter.level === "all" ? "on" : ""}">전체 <i>${all.length}</i></button>
+        ${LEVELS.map((lv) => `<button type="button" data-lv="${lv}" class="${I.filter.level === lv ? "on" : ""}"><span class="lv-dot ${LEVEL_CLS[lv]}"></span>${lv} <i>${cnt(lv)}</i></button>`).join("")}
+      </div>
+      <div class="q-tools">
+        <input class="search" id="iSearch" placeholder="구절·유형·과목 검색" value="${esc(I.filter.q)}" />
+        <select id="iArea" aria-label="영역 필터"><option value="all">모든 영역</option>${areas.map((a) => `<option value="${esc(a)}" ${I.filter.area === a ? "selected" : ""}>${esc(I_AREA_LABEL[a] || a)}</option>`).join("")}</select>
+        <select id="iSource" aria-label="점검 방식"><option value="all">규칙 + AI</option><option value="규칙" ${I.filter.source === "규칙" ? "selected" : ""}>규칙만</option><option value="AI" ${I.filter.source === "AI" ? "selected" : ""}>AI만</option></select>
+        <label class="switch"><input type="checkbox" id="iHideDone" ${I.filter.hideDone ? "checked" : ""} /><span></span>처리·제외 숨기기</label>
+      </div>
+    </div>
+    <div id="iList">${list.length ? list.map(iCard).join("") : allInspectItems().length ? emptyBlock("search", "조건에 맞는 항목이 없습니다", "필터를 바꿔 보세요.") : emptyBlock("check", "규칙 점검에서 문제를 찾지 못했습니다", "AI 정밀 점검으로 문맥·오타·어법까지 확인해 보세요.")}</div>`;
+
+  $("#iRunAi")?.addEventListener("click", runInspectAI);
+  $("#iRetry")?.addEventListener("click", runInspectAI);
+  $("#iRerun").onclick = () => { runRuleCheck(); renderInspect(); renderTabs(); toast(`규칙 점검을 다시 했습니다. ${S.inspect.rule.length}건`); };
+  $("#iXlsx").onclick = exportInspectXlsx;
+  $("#iLevel").onclick = (e) => { const b = e.target.closest("button"); if (!b) return; I.filter.level = b.dataset.lv; renderInspect(); };
+  $("#iSearch").oninput = (e) => { I.filter.q = e.target.value; const pos = e.target.selectionStart; renderInspect(); const s = $("#iSearch"); s.focus(); s.setSelectionRange(pos, pos); };
+  $("#iArea").onchange = (e) => { I.filter.area = e.target.value; renderInspect(); };
+  $("#iSource").onchange = (e) => { I.filter.source = e.target.value; renderInspect(); };
+  $("#iHideDone").onchange = (e) => { I.filter.hideDone = e.target.checked; renderInspect(); };
+  $("#iList").onclick = onInspectAction;
+  $("#iList").onchange = onInspectAction;
+}
+
+function onInspectAction(e) {
+  const b = e.target.closest("[data-act]"); if (!b) return;
+  if (e.type === "click" && b.tagName === "INPUT") return; // 체크박스는 change에서 처리
+  const card = b.closest(".icard");
+  const x = allInspectItems().find((i) => i.id === card.dataset.id); if (!x) return;
+  const act = b.dataset.act;
+  if (act === "done") {
+    x.done = b.checked; card.classList.toggle("done", x.done);
+    const live = allInspectItems().filter((i) => !i.ignored);
+    $("#iDoneN").innerHTML = `${live.filter((i) => i.done).length}<span>/${live.length}</span>`;
+  }
+  if (act === "ignore") { x.ignored = !x.ignored; renderInspect(); renderTabs(); }
+  if (act === "orig") {
+    const box = $(".iorig", card);
+    if (!box.hidden) { box.hidden = true; b.textContent = "원문 보기"; return; }
+    const en = entryOf(x);
+    const quotes = allInspectItems().filter((i) => i.area === x.area && i.grade === x.grade && i.subject === x.subject).map((i) => i.quote);
+    box.innerHTML = en ? `<small>${esc(where(x))} 원문 · ${en.text.length.toLocaleString()}자</small><p>${highlight(en.text, quotes)}</p>` : `<p class="muted">원문을 찾지 못했습니다.</p>`;
+    box.hidden = false; b.textContent = "원문 닫기";
+  }
+}
+
+// 점검 결과 → 엑셀 (점검결과 · 요약 시트)
+async function exportInspectXlsx() {
+  const items = allInspectItems().filter((x) => !x.ignored);
+  if (!items.length) return toast("내보낼 점검 결과가 없습니다.", true);
+  try {
+    const XLSX = await loadXLSX();
+    const order = { 위반: 0, 주의: 1, 확인: 2 };
+    const ai = (a) => { const i = INSPECT_AREAS.indexOf(a); return i < 0 ? 99 : i; };
+    const sorted = [...items].sort((a, b) => order[a.level] - order[b.level] || ai(a.area) - ai(b.area) || a.grade - b.grade);
+    const head = ["번호", "수준", "학년", "영역", "과목", "문제 유형", "문제 구절", "앞뒤 문맥", "문제 내용", "근거", "수정 방향", "점검 방식", "처리 여부"];
+    const rows = sorted.map((x, i) => [i + 1, x.level, x.grade || "", I_AREA_LABEL[x.area] || x.area, x.subject, x.category, x.quote, x.context || "", x.problem, x.basis, x.fix, x.source, x.done ? "완료" : ""]);
+    const ws = XLSX.utils.aoa_to_sheet([head, ...rows]);
+    ws["!cols"] = [6, 6, 5, 8, 14, 18, 30, 44, 50, 30, 44, 8, 8].map((wch) => ({ wch }));
+    ws["!autofilter"] = { ref: `A1:M${rows.length + 1}` };
+    const cnt = (lv) => items.filter((x) => x.level === lv).length;
+    const sum = [
+      ["생기부 점검 결과"], ["점검일", today()],
+      ["기준", "2026학년도 학교생활기록부 기재요령(고등학교)·현장점검 도움자료·학교 표현 규정"],
+      [], ["수준", "건수"], ["위반", cnt("위반")], ["주의", cnt("주의")], ["확인", cnt("확인")], ["합계", items.length],
+      ["처리 완료", items.filter((x) => x.done).length], [],
+      ["규칙 점검", items.filter((x) => x.source === "규칙").length], ["AI 정밀 점검", items.filter((x) => x.source === "AI").length],
+      ...(S.inspect.overview ? [[], ["AI 점검 총평", S.inspect.overview]] : []),
+      ...($("#inspectGuide").value.trim() ? [[], ["추가 점검 지침", $("#inspectGuide").value.trim()]] : []),
+      [], ["※ 자동 점검은 보조 도구입니다. 최종 판단과 수정은 NEIS 원본에서 담당 교사가 직접 확인하세요."],
+    ];
+    const ws2 = XLSX.utils.aoa_to_sheet(sum);
+    ws2["!cols"] = [{ wch: 16 }, { wch: 90 }];
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, ws, "점검결과");
+    XLSX.utils.book_append_sheet(wb, ws2, "요약");
+    const out = XLSX.write(wb, { bookType: "xlsx", type: "array" });
+    // 파일명에 학생 이름을 넣지 않는다
+    saveBlob(new Blob([out], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" }), `생기부점검_${new Date().toISOString().slice(0, 10)}.xlsx`);
+    toast("엑셀 파일을 저장했습니다.");
+  } catch (e) { toast(e.message, true); }
 }
 
 // ---------------- 패널: 생기부 리뷰 ----------------
@@ -1230,7 +1541,7 @@ async function init() {
   $(".tabs").onclick = (e) => { const b = e.target.closest("button[data-tab]"); if (b) { setTab(b.dataset.tab); if (b.dataset.tab === "univ") renderUniv(); } };
   $("#privacyBtn").onclick = () => $("#privacyDlg").showModal();
   ["#univ", "#major"].forEach((s) => $(s).addEventListener("change", () => S.tab === "univ" && renderUniv()));
-  window.addEventListener("beforeunload", (e) => { if (S.questions.length) { e.preventDefault(); e.returnValue = ""; } });
+  window.addEventListener("beforeunload", (e) => { if (S.questions.length || S.inspect.ai.length || allInspectItems().some((x) => x.done)) { e.preventDefault(); e.returnValue = ""; } });
   initKeyDialog();
   document.addEventListener("click", (e) => { const b = e.target.closest("[data-export]"); if (b) { const [k, f] = b.dataset.export.split(":"); runExport(k, f, b); } });
   try {

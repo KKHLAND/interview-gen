@@ -3,8 +3,8 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>생기부 면접 Lab</title>
-  <meta name="description" content="학교생활기록부 PDF로 지원 학과 맞춤 면접 질문과 모범 답변을 만드는 입학사정관 시점 면접 준비 도구" />
+  <title>생기부 점검 · 면접 Lab</title>
+  <meta name="description" content="학교생활기록부 PDF를 기재요령에 맞게 점검하고, 지원 학과 맞춤 면접 질문과 모범 답변까지 만드는 도구" />
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='9' fill='%235b5bd6'/%3E%3Cpath d='M10 11h12M10 16h8M10 21h10' stroke='white' stroke-width='2.6' stroke-linecap='round'/%3E%3C/svg%3E" />
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css" />
   <link rel="stylesheet" href="/app.css" />
@@ -12,9 +12,9 @@
 <body>
   <header class="topbar">
     <div class="topbar-inner">
-      <a class="brand" href="/" aria-label="생기부 면접 Lab 처음으로">
+      <a class="brand" href="/" aria-label="생기부 점검 · 면접 Lab 처음으로">
         <span class="brand-mark" aria-hidden="true"><svg viewBox="0 0 32 32"><rect width="32" height="32" rx="9"/><path d="M10 11h12M10 16h8M10 21h10"/></svg></span>
-        <span class="brand-name">생기부 면접 <b>Lab</b></span>
+        <span class="brand-name">생기부 점검 · 면접 <b>Lab</b></span>
       </a>
       <div class="topbar-actions">
         <button class="chip chip-safe" id="privacyBtn" type="button"><span data-icon="shield"></span><span class="lbl">개인정보 보호 안내</span></button>
@@ -28,9 +28,9 @@
     <!-- 1) 시작 화면 -->
     <section id="landing" class="landing">
       <div class="hero">
-        <p class="eyebrow">입학사정관 시점 · 학생부종합전형 면접 준비</p>
-        <h1>생기부 한 장으로<br /><span class="grad">지원 학과 맞춤 면접</span>을 준비하세요</h1>
-        <p class="lead">PDF(또는 엑셀·MD·JSON)를 올리면 창체·교과 성적·세특·행특 6개 영역만 골라 읽고, 입학사정관이 실제로 물어볼 질문과 모범 답변, 꼬리질문까지 만들어 드립니다.</p>
+        <p class="eyebrow">2026 기재요령 점검 · 학생부종합전형 면접 준비</p>
+        <h1>생기부 한 장으로<br /><span class="grad">기재 점검</span>부터 <span class="grad">맞춤 면접</span>까지</h1>
+        <p class="lead">PDF(또는 엑셀·MD·JSON)를 올린 뒤 <b>생기부 점검</b>과 <b>면접 준비</b> 중 하나를 고르세요. 점검은 기재 금지어·표현 규정·오타·어법을 찾아 주고, 면접은 입학사정관이 물어볼 질문과 모범 답변, 꼬리질문을 만들어 드립니다.</p>
       </div>
 
       <label class="dropzone" id="dropzone" tabindex="0">
@@ -43,17 +43,43 @@
       </label>
 
       <ol class="flow">
-        <li><span>1</span><b>업로드</b><em>브라우저에서 6개 영역만 추출</em></li>
-        <li><span>2</span><b>목표 설정</b><em>대학·학과·평가요소 선택</em></li>
-        <li><span>3</span><b>AI 분석</b><em>생기부 리뷰 + 맞춤 질문</em></li>
-        <li><span>4</span><b>실전 연습</b><em>타이머·음성 답변·AI 피드백</em></li>
+        <li><span>1</span><b>업로드</b><em>브라우저에서 필요한 영역만 추출</em></li>
+        <li><span>2</span><b>기능 선택</b><em>생기부 점검 또는 면접 준비</em></li>
+        <li><span>3</span><b>점검</b><em>규칙 즉시 점검 + AI 정밀 점검 → 엑셀</em></li>
+        <li><span>4</span><b>면접</b><em>리뷰·맞춤 질문·실전 연습</em></li>
       </ol>
 
       <ul class="assure">
-        <li><span data-icon="lock"></span><div><b>성명·주민번호·주소·학교·반·번호는 읽지 않습니다</b><p>인적·학적사항, 출결, 수상, 봉사, 독서 영역과 페이지 머리말·꼬리말은 파싱 단계에서 버립니다.</p></div></li>
+        <li><span data-icon="lock"></span><div><b>성명·주민번호·주소·학교·반·번호는 읽지 않습니다</b><p>인적·학적사항, 수상, 봉사 영역과 페이지 머리말·꼬리말은 파싱 단계에서 버립니다. 출결 특기사항·독서는 점검할 때만 씁니다.</p></div></li>
         <li><span data-icon="eye"></span><div><b>AI로 보내기 전 직접 확인</b><p>전송될 텍스트를 미리 보고 수정할 수 있습니다. 서버는 저장하거나 기록하지 않습니다.</p></div></li>
         <li><span data-icon="refresh"></span><div><b>새로고침하면 모두 사라집니다</b><p>결과는 이 탭 메모리에만 있습니다. 필요한 문항은 PDF·TXT로 내보내세요.</p></div></li>
       </ul>
+    </section>
+
+    <!-- 1-2) 기능 선택 화면 -->
+    <section id="modePick" class="mode-pick" hidden>
+      <div class="hero small">
+        <p class="eyebrow" id="modeFileMeta">파일을 읽었습니다</p>
+        <h1>무엇을 할까요?</h1>
+        <p class="lead">같은 파일로 언제든 다른 기능으로 바꿀 수 있습니다.</p>
+      </div>
+      <div class="mode-cards">
+        <button type="button" class="mode-card" data-mode="inspect">
+          <span class="mode-ico" data-icon="shield"></span>
+          <b>생기부 점검</b>
+          <p>2026 기재요령·현장점검 기준과 학교 표현 규정으로 기재 금지 사항, 표현·어조, 오타·어법 오류를 찾습니다.</p>
+          <ul><li>규칙 점검은 즉시·무료</li><li>AI 정밀 점검(문맥·어법)</li><li>추가 점검 지침 입력</li><li>엑셀로 내보내기</li></ul>
+          <span class="go">점검 시작<span data-icon="next"></span></span>
+        </button>
+        <button type="button" class="mode-card" data-mode="interview">
+          <span class="mode-ico" data-icon="msg"></span>
+          <b>면접 준비</b>
+          <p>입학사정관 시점에서 생기부를 리뷰하고, 지원 학과 맞춤 면접 질문·모범 답변·꼬리질문과 모의 면접을 제공합니다.</p>
+          <ul><li>생기부 리뷰·8대 역량</li><li>맞춤 질문 15~45문항</li><li>실전 연습·AI 피드백</li><li>대학 정보 검색</li></ul>
+          <span class="go">면접 준비 시작<span data-icon="next"></span></span>
+        </button>
+      </div>
+      <p class="hint"><a href="#" id="modeBack">다른 파일 올리기</a></p>
     </section>
 
     <!-- 2) 작업 화면 -->
@@ -65,6 +91,26 @@
             <div class="file-meta"><b>학교생활기록부</b><small id="fileMeta"></small></div>
             <button class="btn-ghost sm" id="resetBtn" type="button">다른 파일</button>
           </div>
+          <div class="seg mode-seg" id="modeSeg" role="tablist" aria-label="기능 선택">
+            <button type="button" data-v="inspect">생기부 점검</button><button type="button" data-v="interview">면접 준비</button>
+          </div>
+
+          <div id="sideInspect" hidden>
+            <h2 class="side-title">점검 설정</h2>
+            <div class="field">
+              <label for="inspectGuide">추가 점검 지침 <small>AI 정밀 점검에 함께 전달 · 이 브라우저에 저장</small></label>
+              <textarea id="inspectGuide" class="input guide-input" rows="6" placeholder="예) 세특은 과목별로 성취기준과 연결된 표현이 있는지 꼭 봐 주세요.&#10;예) '~하는 모습을 보임'이 한 학생 안에서 3번 이상 나오면 지적해 주세요.&#10;예) 우리 학교는 '학급 회장' 대신 '학급 대표'로 씁니다."></textarea>
+            </div>
+            <details class="field side-details">
+              <summary>학교 고유 명칭 금지어 <small>규칙 점검</small></summary>
+              <textarea id="customTerms" class="input guide-input mono" rows="5" spellcheck="false"></textarea>
+              <small class="hint-l">한 줄에 하나씩, <code>금지어 =&gt; 바꿀 말</code> 형식. 학교명·축제명·별칭·시설명처럼 학교를 알 수 있는 말을 적으세요.</small>
+            </details>
+            <button class="btn-primary block" id="inspectBtn" type="button"><span data-icon="sparkle"></span>AI 정밀 점검</button>
+            <p class="hint" id="inspectHint">규칙 점검은 파일을 올리면 바로 끝납니다. AI 정밀 점검은 문맥·오타·어법까지 봅니다.</p>
+          </div>
+
+          <div id="sideInterview">
 
           <h2 class="side-title">지원 정보</h2>
           <div class="field">
@@ -111,18 +157,21 @@
 
           <button class="btn-primary block" id="runBtn" type="button"><span data-icon="sparkle"></span>AI 분석 · 질문 생성</button>
           <p class="hint" id="runHint">생기부 리뷰와 맞춤 면접 질문을 동시에 만듭니다.</p>
+          </div>
         </div>
       </aside>
 
       <div class="main">
         <nav class="tabs" role="tablist">
           <button role="tab" data-tab="data" class="on">추출 데이터</button>
-          <button role="tab" data-tab="review">생기부 리뷰</button>
-          <button role="tab" data-tab="questions">면접 질문 <span class="count" id="qCount">0</span></button>
-          <button role="tab" data-tab="practice">실전 연습</button>
-          <button role="tab" data-tab="univ">대학 정보</button>
+          <button role="tab" data-tab="inspect" data-mode="inspect">점검 결과 <span class="count" id="iCount">0</span></button>
+          <button role="tab" data-tab="review" data-mode="interview">생기부 리뷰</button>
+          <button role="tab" data-tab="questions" data-mode="interview">면접 질문 <span class="count" id="qCount">0</span></button>
+          <button role="tab" data-tab="practice" data-mode="interview">실전 연습</button>
+          <button role="tab" data-tab="univ" data-mode="interview">대학 정보</button>
         </nav>
         <div class="panel" id="panel-data"></div>
+        <div class="panel" id="panel-inspect" hidden></div>
         <div class="panel" id="panel-review" hidden></div>
         <div class="panel" id="panel-questions" hidden></div>
         <div class="panel" id="panel-practice" hidden></div>
@@ -137,7 +186,8 @@
       <ul>
         <li><b>파일 원본은 서버로 전송되지 않습니다.</b> PDF·엑셀·MD·JSON 모두 브라우저에서 직접 읽고, 메모리에서만 사용합니다.</li>
         <li><b>엑셀·MD·JSON</b>은 이 앱 형식(저장 기능으로 만든 파일)이면 6개 영역으로 그대로 불러오고, 다른 형식이면 내용 전체를 전송 텍스트로 씁니다. 이때는 영역 필터링이 적용되지 않으니 전송 전에 확인하세요.</li>
-        <li><b>6개 영역만 추출합니다.</b> 자율·동아리·진로활동, 교과 성적, 세부능력 및 특기사항, 행동특성 및 종합의견 외의 영역(인적·학적사항, 출결, 수상, 자격증, 학교폭력, 봉사, 독서)은 읽지 않습니다.</li>
+        <li><b>필요한 영역만 추출합니다.</b> 자율·동아리·진로활동, 교과 성적, 세부능력 및 특기사항, 행동특성 및 종합의견 6개 영역을 읽고, 인적·학적사항, 수상, 자격증, 학교폭력, 봉사 영역은 읽지 않습니다.</li>
+        <li><b>출결 특기사항·독서활동상황은 생기부 점검에만 씁니다.</b> 면접 준비 기능에서는 AI로 보내지 않습니다.</li>
         <li><b>머리말·꼬리말을 버립니다.</b> 각 페이지 하단의 성명·반·번호·학교명·출력 정보는 좌표 기준으로 제외합니다.</li>
         <li><b>2중 마스킹.</b> 주민번호·전화번호·이메일·주소·학교명 패턴은 브라우저와 서버에서 한 번 더 가립니다.</li>
         <li><b>저장하지 않습니다.</b> 서버는 요청과 API 키를 Google Gemini에 전달만 하고 기록하지 않습니다. 새로고침하면 모든 결과가 사라집니다.</li>

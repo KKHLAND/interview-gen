@@ -1,7 +1,9 @@
 // 학교생활기록부·개인별 대입전형자료 PDF 파서 (브라우저/Node 공용 ESM)
-// 개인정보 보호 원칙: 아래 6개 영역만 읽는다. 그 외 영역(인적·학적, 출결, 수상, 자격증,
-// 학교폭력, 봉사, 독서)과 페이지 머리말/꼬리말(성명·반·번호·학교명·출력정보)은 아예 수집하지 않는다.
+// 개인정보 보호 원칙: 아래 6개 영역만 읽는다. 그 외 영역(인적·학적, 수상, 자격증,
+// 학교폭력, 봉사)과 페이지 머리말/꼬리말(성명·반·번호·학교명·출력정보)은 아예 수집하지 않는다.
 //   1) 자율활동 2) 동아리활동 3) 진로활동 4) 교과 성적 5) 세부능력 및 특기사항 6) 행동특성 및 종합의견
+// 생기부 점검 모드 전용으로 출결상황 특기사항(attendance)·독서활동상황(reading)도 따로 읽는다.
+// 이 두 영역은 recordToText(면접용 AI 전송 텍스트)에 들어가지 않고, 점검 텍스트(inspectText)에만 쓰인다.
 
 const FOOTER_ZONE = 60; // 페이지 하단 60pt(성명·반·번호·출력정보 꼬리말)는 무조건 버림
 const HEADER_ZONE = 40; // 페이지 상단 머리말 여유
@@ -13,9 +15,11 @@ const RE = {
   volunteer: /^봉\s*사\s*활\s*동\s*실\s*적/,
   sec7: /^(?:7\.)?교과학습발달상황/,
   sec9: /^(?:9\.)?행동특성및종합의견/,
+  attend: /^(?:\d{1,2}\.)?출결상황/,
+  reading: /^(?:\d{1,2}\.)?독서활동상황/,
   anySection: /^\d{1,2}\.\s*\S/,
   // 번호 없는 그 외 섹션(대입전형자료) → 수집 중단
-  otherSection: /^(?:인적[·ㆍ・]?학적사항|학적사항|출결상황|수상경력|자격증및인증취득상황|국가직무능력표준|학교폭력|독서활동상황|봉사활동실적|정정대장)/,
+  otherSection: /^(?:인적[·ㆍ・]?학적사항|학적사항|수상경력|자격증및인증취득상황|국가직무능력표준|학교폭력|봉사활동실적|정정대장)/,
   printDate: /^\d{4}\.\d{1,2}\.\d{1,2}\.?$/,
   gradeHeader: /^\[(\d)학년\]/,
   subTable: /^<\s*(진로\s*선택\s*과목|체육\s*[ㆍ·・]?\s*예술|교양\s*과목|.+?)\s*>$/,
@@ -87,10 +91,10 @@ const SCAN_DROP = [
   /\d{1,2}:\d{2}\s*\//, // 출력 정보 "학교/2026.07.10 15:04/IP/출력자"
   /\*{2,}/,
 ];
-const SCAN_STOP = /^(?:\d{1,2}\.)?(?:인적|학적사항|출결상황|수상경력|자격증|독서활동상황|봉사활동실적|국가직무능력표준|학교폭력|정정대장)/;
+const SCAN_STOP = /^(?:\d{1,2}\.)?(?:인적|학적사항|수상경력|자격증|봉사활동실적|국가직무능력표준|학교폭력|정정대장)/;
 
 function scanSections(pages) {
-  const out = { creative: [], academic: [], behavior: [] };
+  const out = { creative: [], academic: [], behavior: [], attendance: [], reading: [] };
   let cur = null;
   for (const pg of pages) {
     for (const raw of pg.ocrText || []) {
@@ -100,6 +104,8 @@ function scanSections(pages) {
       if (RE.sec6.test(flat)) { cur = "creative"; continue; }
       if (RE.sec7.test(flat)) { cur = "academic"; continue; }
       if (RE.sec9.test(flat)) { cur = "behavior"; continue; }
+      if (RE.attend.test(flat)) { cur = "attendance"; continue; }
+      if (RE.reading.test(flat)) { cur = "reading"; continue; }
       if (SCAN_STOP.test(flat) || /봉사활동실적/.test(flat)) { cur = null; continue; }
       if (!cur || SCAN_DROP.some((re) => re.test(t))) continue;
       // 표 테두리·도장 등을 잘못 인식한 잡음 줄 (한글이 거의 없고 성적 숫자도 아닌 줄)
@@ -481,9 +487,49 @@ function parseBehavior(chunks) {
   return out.filter((o) => o.text);
 }
 
+// ---------- 출결상황 특기사항 · 독서활동상황 (점검 모드 전용) ----------
+// 표 구조가 학교·연도마다 조금씩 달라, 왼쪽 학년 숫자를 기준으로 행을 나누고
+// 숫자 칸(수업일수·결석일수 등)과 머리줄을 버린 나머지 글자를 학년별 특기사항으로 모은다.
+const EXTRA_HEADER = /^(학년|수업일수|결석일수|결석|지각|조퇴|결과|질병|미인정|기타|특기사항|과목또는영역|과목|영역|독서활동상황|출결상황|도서명|저자|\(?학기\)?)$/;
+function parseGradeText(chunks, kind) {
+  const out = [];
+  for (const ch of chunks) {
+    const body = ch.lines.filter((l) => !l.items.every((i) => EXTRA_HEADER.test(i.str.replace(/\s/g, ""))));
+    if (!body.length) continue;
+    const labels = [];
+    const content = [];
+    for (const l of body) {
+      const keep = [];
+      for (const it of l.items) {
+        const flat = it.str.replace(/\s/g, "");
+        if (it.x < 60 && /^[1-3]$/.test(flat)) { labels.push({ grade: Number(flat), y: it.y }); continue; }
+        if (EXTRA_HEADER.test(flat)) continue;
+        // 출결의 숫자 칸(일수·횟수, '.') 은 버리고 글자만 남긴다
+        if (kind === "attendance" && !/[가-힣A-Za-z]/.test(flat)) continue;
+        keep.push(it);
+      }
+      if (keep.length) content.push({ y: l.y, text: keep.map((i) => i.str).join(" "), right: Math.max(...keep.map((i) => i.x + i.w)) });
+    }
+    labels.sort((a, b) => a.y - b.y);
+    if (!labels.length) { if (out.length && content.length) out[out.length - 1].text += " " + joinLines(content); continue; }
+    const bands = bandsFromCenteredLabels(labels, Math.min(labels[0].y, ...content.map((c) => c.y)) - 7);
+    // 첫 라벨 위쪽에 걸친 내용은 앞 페이지에서 이어진 것
+    const before = content.filter((c) => c.y < bands[0].top - 1);
+    if (before.length && out.length) out[out.length - 1].text += " " + joinLines(before);
+    for (const b of bands) {
+      const mine = content.filter((c) => c.y >= b.top - 1 && c.y < b.bottom - 1);
+      const text = joinLines(mine);
+      const prev = out.find((o) => o.grade === b.grade);
+      if (prev) prev.text = (prev.text + " " + text).trim();
+      else out.push({ grade: b.grade, text });
+    }
+  }
+  return out.map((o) => ({ ...o, text: o.text.trim() })).filter((o) => o.text && !RE.none.test(o.text));
+}
+
 // ---------- 섹션 분리 ----------
 function splitSections(pages) {
-  const sec = { creative: [], academic: [], behavior: [] };
+  const sec = { creative: [], academic: [], behavior: [], attendance: [], reading: [] };
   let cur = null;
   for (const pg of pages) {
     const buckets = {};
@@ -495,9 +541,11 @@ function splitSections(pages) {
       if (RE.volunteer.test(t.replace(/\s/g, " ")) || /^봉사활동실적$/.test(flat)) { cur = null; continue; }
       if (leftAligned && RE.sec7.test(flat)) { cur = "academic"; continue; }
       if (leftAligned && RE.sec9.test(flat)) { cur = "behavior"; continue; }
+      if (leftAligned && RE.attend.test(flat)) { cur = "attendance"; continue; }
+      if (leftAligned && RE.reading.test(flat)) { cur = "reading"; continue; }
       if (leftAligned && RE.otherSection.test(flat)) { cur = null; continue; }
       if (leftAligned && RE.anySection.test(t) && !/^\d+\.\d/.test(t)) {
-        // 그 외 번호 섹션(8. 독서 등) 진입 → 수집 중단
+        // 그 외 번호 섹션(수상·봉사 등) 진입 → 수집 중단
         if (!/^[679]\./.test(t)) { cur = null; continue; }
       }
       if (!cur) continue;
@@ -516,16 +564,25 @@ export async function parseSaenggibu(pdfjsLib, data, opts) {
   const creative = parseCreative(sec.creative).map((r) => ({ ...r, text: scrub(r.text, stats) }));
   const { grades, seteuk } = parseAcademic(sec.academic);
   const behavior = parseBehavior(sec.behavior).map((r) => ({ ...r, text: scrub(r.text, stats) }));
+  const attendance = parseGradeText(sec.attendance, "attendance").map((r) => ({ ...r, text: scrub(r.text, stats) }));
+  const reading = parseGradeText(sec.reading, "reading").map((r) => ({ ...r, text: scrub(r.text, stats) }));
   const record = {
     creative,
     grades,
     seteuk: seteuk.map((s) => ({ ...s, text: scrub(s.text, stats) })),
     behavior,
+    attendance,
+    reading,
     meta: { pages: pages.length, masked: stats.masked, warnings: [] },
   };
   const ocrPages = pages.filter((p) => p.ocrText).length;
   if (ocrPages) {
-    const text = scrub(scanToText(scanSections(pages)), stats);
+    const scanned = scanSections(pages);
+    const text = scrub(scanToText(scanned), stats);
+    if (ocrPages === pages.length) {
+      if (scanned.attendance.length) record.attendance = [{ grade: 0, text: scrub(scanned.attendance.join(" "), stats) }];
+      if (scanned.reading.length) record.reading = [{ grade: 0, text: scrub(scanned.reading.join(" "), stats) }];
+    }
     record.meta.masked = stats.masked;
     record.meta.ocrPages = ocrPages;
     // 전부 스캔이면 영역별 텍스트를 그대로 전송하고, 일부만 스캔이면 '기타 자료'로 덧붙인다
@@ -570,6 +627,33 @@ export function recordToText(r) {
   for (const s of r.seteuk) out.push(`[${s.grade}학년 ${s.subject}] ${s.text}`);
   out.push("\n## 행동특성 및 종합의견");
   for (const b of r.behavior) out.push(`[${b.grade}학년] ${b.text}`);
+  if (r.extraText) out.push("\n## 기타 자료", r.extraText);
+  return out.join("\n");
+}
+
+// 생기부 점검용 텍스트 (서술형 영역 + 출결 특기사항 + 독서). 성적표 숫자는 점검에 필요 없어 뺀다.
+export function inspectText(r) {
+  const n = r.creative.length + r.seteuk.length + r.behavior.length;
+  if (!n && r.rawText) return r.rawText;
+  const out = [];
+  if (r.attendance?.length) {
+    out.push("## 출결상황 특기사항");
+    for (const a of r.attendance) out.push(`[${a.grade ? a.grade + "학년 " : ""}출결 특기사항] ${a.text}`);
+    out.push("");
+  }
+  out.push("## 창의적 체험활동상황");
+  for (const c of r.creative) {
+    if (!c.text && !c.hope) continue;
+    out.push(`[${c.grade}학년 ${c.area}]${c.hope ? ` (희망분야: ${c.hope})` : ""} ${c.text}`);
+  }
+  out.push("\n## 세부능력 및 특기사항");
+  for (const s of r.seteuk) out.push(`[${s.grade}학년 ${s.subject}] ${s.text}`);
+  if (r.reading?.length) {
+    out.push("\n## 독서활동상황");
+    for (const b of r.reading) out.push(`[${b.grade ? b.grade + "학년 " : ""}독서] ${b.text}`);
+  }
+  out.push("\n## 행동특성 및 종합의견");
+  for (const b of r.behavior) out.push(`[${b.grade}학년 행동특성 및 종합의견] ${b.text}`);
   if (r.extraText) out.push("\n## 기타 자료", r.extraText);
   return out.join("\n");
 }
