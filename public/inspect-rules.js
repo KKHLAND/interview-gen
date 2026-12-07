@@ -18,13 +18,13 @@ const BRANDS = [
   [/유튜브|YouTube/gi, "동영상 공유 서비스"],
   [/구글\s?클래스룸|Google\s?Classroom/gi, "온라인 학습 관리 서비스"],
   [/구글|Google|네이버|NAVER|다음\s?포털/gi, "인터넷 검색 사이트(포털사이트)"],
-  [/챗\s?GPT|ChatGPT|챗지피티|제미나이|Gemini|클로드|Claude|뤼튼|코파일럿|Copilot|퍼플렉시티|Perplexity/gi, "대화형 인공지능 서비스"],
+  [/챗\s?GPT|ChatGPT|챗지피티|제미나이|Gemini|Claude|뤼튼|코파일럿|Copilot|퍼플렉시티|Perplexity/gi, "대화형 인공지능 서비스"],
   [/인스타그램|Instagram|페이스북|Facebook|트위터|틱톡|TikTok|카카오톡|카톡/gi, "SNS(소셜 네트워킹 서비스)"],
   [/나무위키|위키백과|위키피디아|Wikipedia/gi, "참여자 온라인 백과사전"],
   [/테슬라|Tesla/gi, "전기자동차 개발 및 판매 업체"],
   [/(?<![가-힣])(?:WHO|UN|UNESCO|UNICEF|OECD)(?![A-Za-z])|유네스코|유니세프|세계보건기구|국제보건기구|국제연합/g, "국제기구"],
   [/삼성전자|삼성|애플|Apple|엘지|LG전자|현대자동차|기아자동차|넷플릭스|Netflix|아마존(?!\s?(?:숲|강|열대|밀림|유역|원주민|분지|지역))|Amazon|마이크로소프트|Microsoft|엔비디아|NVIDIA|카카오|쿠팡|배달의민족|스타벅스|맥도날드|오픈AI|OpenAI/g, "업종을 나타내는 일반 명칭(예: 전자 기업, 동영상 서비스 업체)"],
-  [/패들렛|Padlet|띵커벨|미리캔버스|캔바|Canva|노션|Notion|잼보드|멘티미터|Mentimeter|카훗|Kahoot|퀴즈앤|아이스크림/gi, "수업 도구의 일반 명칭(예: 온라인 협업 게시판, 디자인 도구)"],
+  [/패들렛|Padlet|띵커벨|미리캔버스|캔바|Canva|노션|Notion|잼보드|멘티미터|Mentimeter|카훗|Kahoot|퀴즈앤/gi, "수업 도구의 일반 명칭(예: 온라인 협업 게시판, 디자인 도구)"],
 ];
 
 // 영문 허용 (기재요령 p.28: 일반화된 명사·단위 등) — 이 목록 밖의 영문은 '확인'으로 모아 알린다
@@ -32,6 +32,25 @@ const EN_OK = new Set(("AI CEO PD UCC IT POP K-POP KPOP CF TV PAPS SNS PPT DNA R
   "OX GDP GNP ESG IQ EQ MBTI VR AR XR SW HW STEAM CT IOT ICT CM MM KM KG MG ML KCAL HZ KHZ MHZ KW KWH NM MPA KPA").split(" "));
 // 학교 표현 규정에서 바꿔 쓰라고 한 영문 약어
 const EN_SCHOOL = [[/(?<![A-Za-z])AI(?![A-Za-z])/g, "인공지능"], [/IoT|IOT/g, "사물 인터넷"], [/R&D/g, "연구 개발"]];
+
+// 나이스 저장 시 오류가 나거나 바꿔 써야 하는 기호 (학교 안내 기준)
+const SYMBOLS = [
+  { cat: "저장 오류 가운뎃점", level: "위반", re: /[・•･]/g,
+    problem: "일본어 가운뎃점(・)이나 큰 점(•)을 복사해 붙이면 나이스 저장 오류가 납니다. 자음 ㅁ+한자로 입력하는 가운뎃점(·, U+00B7)만 허용됩니다.",
+    fix: "‘ㅁ’+한자 키로 ‘·’를 다시 입력하세요." },
+  { cat: "낫표·꺾쇠", level: "주의", re: /[『』「」《》〈〉]/g,
+    problem: "책·작품·소논문 제목의 겹낫표·홑낫표·꺾쇠는 나이스에서 오류가 나거나 변환해야 하는 기호입니다.",
+    fix: "작은따옴표(' ')나 큰따옴표(\" \")로 바꾸세요(독서활동상황은 '도서명(저자)' 형식)." },
+  { cat: "화살표·수식 기호", level: "주의", re: /[→←↔⇒⇔⇄=<>+]/g,
+    problem: "화살표·등호·부등호·더하기 기호는 서술형 항목에 쓰지 않습니다. 수학·과학처럼 수식이 필요한 교과도 가급적 한글로 풀어 씁니다.",
+    fix: "문장으로 풀어 쓰세요(예: ‘A → B’ 대신 ‘A에서 B로’)." },
+  { cat: "글머리 기호·별표", level: "주의", re: /[▪▫●○■□▶▷◆◇★☆※♥♡◎▲△▼▽【】*#@①-⑳❶-❿]/g,
+    problem: "글머리 기호·별표 등은 나이스 저장 오류가 나거나 변환해야 하는 기호입니다.",
+    fix: "지우거나 가운뎃점(·)·하이픈(-)으로 바꾸세요." },
+  { cat: "문단 구분 번호", level: "주의", re: /(?:^|\s)(?:\d{1,2}\)|[가나다라마바사아자차카타파하]\.|\(\d{1,2}\))(?=\s)/g,
+    problem: "서술형 항목에는 문단 구분 기호(번호) 입력을 지양합니다.",
+    fix: "번호를 지우고 문장으로 이어 쓰세요." },
+];
 
 const B = {
   p18: "기재요령 p.18~19 학교생활기록부 작성 시 유의사항",
@@ -46,6 +65,16 @@ const B = {
   len: "기재요령 p.208 영역별 최대 글자 수(2026 기준)",
 };
 
+// 자주 틀리는 말 (정규식 → 바른 말). 생기부 문장에서 다른 뜻으로 쓰일 일이 거의 없는 것만 넣는다.
+const SPELL = {
+  "몇\\s?일(?!요일)": "며칠", "왠만": "웬만", "웬지": "왠지", "됬": "됐", "됌": "됨", "금새": "금세", "오랫만": "오랜만", "역활": "역할",
+  "희안": "희한", "어떻해": "어떡해", "일일히": "일일이", "깨끗히": "깨끗이", "틈틈히": "틈틈이", "곰곰히": "곰곰이", "꼼꼼이": "꼼꼼히",
+  "솔직이": "솔직히", "꾸준이": "꾸준히", "정확이": "정확히", "익숙치": "익숙지", "생각컨대": "생각건대", "갯수": "개수", "설레임": "설렘",
+  "내노라": "내로라", "가르키": "가리키", "들어나": "드러나", "일부로(?=\\s|[.,]|$)": "일부러", "어의없": "어이없", "할께": "할게",
+  "않(?=[하해했함])": "안 ", "(?<![가-힣])안되(?=[어었서])": "안 돼", "하므로써": "함으로써", "되어지": "되", "잊혀지": "잊히",
+  "뵈요": "봬요", "얽히고섥히": "얽히고설키", "건내": "건네", "단언컨데": "단언컨대", "바램(?=[이을은과]|\\s|[.,]|$)": "바람",
+};
+
 // re는 반드시 g 플래그. only/except: 적용 영역 제한. skip(m, entry): true면 건너뜀
 const RULES = [
   // ---- 사교육 유발·기재 불가 (전 항목) ----
@@ -56,8 +85,16 @@ const RULES = [
     fix: (m) => /체육대회/.test(m) ? "‘체육대회’ → ‘체육한마당’" : /합창대회/.test(m) ? "‘합창대회’ → ‘노래제’" : /단합대회/.test(m) ? "‘학급단합대회’ → ‘학급단합회’" : "시상 계획이 있는 대회라면 관련 내용을 삭제하세요." },
   { cat: "수상 실적", level: "위반", re: /최우수상|(?<!최)우수상|장려상|금상|은상|특별상|공로상|감사장|표창장?|입상(?:하|함|했|한|을)|수상(?:하|함|했|한|실적|을\s?(?:함|했))|(?:대상|동상)을?\s?(?:받|수상)|[가-힣]{1,8}(?:시장|도지사|장관|교육감|교육장|구청장|군수|국회의원|총장|이사장)상/g,
     problem: "수상 실적·외부상은 수상경력 외 항목에 기재할 수 없습니다(교외상은 어떤 항목에도 불가).", basis: B.p18, fix: "수상 관련 내용을 삭제하세요." },
-  { cat: "모의고사 성적", level: "위반", re: /모의고사|모의\s?평가|전국연합\s?학력평가|학력평가|백분위/g,
-    problem: "모의고사·전국연합학력평가 성적과 관련 내용은 기재할 수 없습니다.", basis: B.p18, fix: "해당 내용을 삭제하세요." },
+  // 성적(점수·등급·백분위 등)과 함께 쓰였을 때만 위반, 단순 언급은 주의
+  { cat: "모의고사·학력평가", re: /모의고사|모의\s?평가|전국연합\s?학력평가|학력평가|백분위/g,
+    level: (q, t, i) => {
+      // 같은 문장 안에서만 성적 관련 말을 찾는다
+      const s = t.lastIndexOf(".", i - 1) + 1, e = t.indexOf(".", i + q.length);
+      const sent = t.slice(s, e < 0 ? t.length : e);
+      return q === "백분위" || /성적|등급|점수|백분위|표준\s?점수|석차|원점수|\d+\s?점|만점|오름|올림|향상/.test(sent) ? "위반" : "주의";
+    },
+    problem: "모의고사·전국연합학력평가 성적(원점수·등급·백분위 등)과 관련 수상은 기재할 수 없습니다. 성적과 관계없는 단순 언급이라도 꼭 필요한지 검토하세요.", basis: B.p18,
+    fix: "성적·결과와 관련된 내용이면 삭제하고, 아니라면 ‘모의고사’라는 말 없이 학습 과정만 적는 것을 권장합니다." },
   { cat: "논문·출판", level: "위반", re: /(?:학회지|학술지|학회)(?:에|에서)?\s?(?:투고|등재|게재|발표)|논문(?:을|이)?\s?(?:투고|등재|게재)|(?:도서|책|저서)(?:를|을)?\s?(?:출간|출판)|출간(?:함|하|했)|공저/g,
     problem: "논문 투고·등재·발표 사실과 도서 출간 사실은 기재할 수 없습니다.", basis: B.p18, fix: "해당 내용을 삭제하세요." },
   { cat: "소논문·연구보고서", level: "주의", re: /소논문|연구\s?보고서/g, except: ["독서활동상황"],
@@ -112,13 +149,25 @@ const RULES = [
     problem: "학생의 건강·심리 관련 민감 정보가 기재되어 있습니다.", basis: B.p47, fix: "꼭 필요한 내용인지 검토하고, 아니면 삭제하세요." },
 
   // ---- 학교 표현 규정 (어조·문체) ----
-  { cat: "주관적 찬사", level: "주의", re: /매우\s?우수|탁월(?:함|한|하|히)|뛰어(?:남|난|나)|훌륭(?:함|한|하)|독보적|최고의|놀라운|완벽(?:한|함|히|하)|남다른|발군|압도적|비범|천부적/g,
-    problem: "평가자의 감상이 담긴 주관적 찬사입니다. 관찰한 행동·전략·산출물을 동사로 적어야 합니다.", basis: B.style,
-    fix: "형용사 대신 관찰된 행동으로 바꾸세요(예: ‘분석력이 뛰어남’ → ‘단락별 논지 전개 구조를 도식화함’)." },
-  { cat: "주관적 평가", level: "확인", re: /(?<!매우\s?)우수(?:함|한|하며|하게|하고)/g,
-    problem: "‘우수함’처럼 수준을 단정하는 표현입니다.", basis: B.style, fix: "수준 단정 대신 근거가 되는 행동을 적으세요." },
-  { cat: "상투적 종결", level: "주의", re: /(?:발전|성장|활약|앞날)?(?:이|가)?\s?기대(?:됨|가\s?됨|되는\s?학생|된다)/g,
-    problem: "미래를 예측하는 상투적 종결은 관찰자의 역할을 벗어납니다.", basis: B.style, fix: "‘~에 기여함’, ‘~로 이해를 심화함’처럼 관찰 사실로 끝내세요." },
+  { cat: "주관적 표현", level: "확인", re: /탁월(?:함|한|하|히)|독보적|압도적|비범|천부적|발군/g,
+    problem: "수준을 형용사로 단정하는 표현입니다. 표현 규정은 감상보다 관찰한 행동·전략·산출물 중심 서술을 권장합니다(남발 금지).", basis: B.style,
+    fix: "같은 학생 기록에 자주 나오면 일부를 관찰된 행동으로 바꾸세요." },
+
+  // ---- 2026 생기부 작성 연수(2차) ----
+  { cat: "추측·감상 종결", level: "주의", except: ["독서활동상황"], re: /[가-힣]+\s?것\s?같(?:다|음|았|은|아)|[가-힣]+\s?듯(?:하다|함|싶)|깨달(?:음|았음|았다)(?=\s*[.]|\s*$)/g,
+    problem: "‘~인 것 같다’ 같은 추측 표현이나 ‘깨달음’ 종결은 학생이 쓴 글처럼 보여 대필 의혹을 받을 수 있습니다. 교사가 관찰한 명사형 종결로 마쳐야 합니다.", basis: "2026 생기부 작성 연수(2차) 5항 · " + B.p30,
+    fix: "교사가 관찰한 행동으로 바꿔 명사형으로 끝내세요(예: 깨달음 → 무엇을 근거로 어떻게 설명했는지)." },
+  { cat: "기관명(헌혈·봉사)", level: "주의", except: ["독서활동상황"], re: /(?<!청소년\s?)(?:대한\s?)?적십자사?(?!\s?(?:소년단|청소년))/g,
+    problem: "봉사활동(헌혈 등) 활동내용에는 ‘적십자사’를 적지 않습니다(기관명 칸에만 가능). 헌혈은 1년에 최대 3회까지만 입력합니다.", basis: "2026 생기부 작성 연수(2차) 3항",
+    fix: "활동내용에서 기관명을 빼세요." },
+
+  // ---- 맞춤법 (자주 틀리는 말) ----
+  { cat: "맞춤법", level: "주의", re: new RegExp(Object.keys(SPELL).join("|"), "g"),
+    problem: "맞춤법에 맞지 않는 표기입니다.", basis: "한글 맞춤법", fix: (q) => {
+      // 앞뒤 조건(lookaround)을 떼고 일치한 말이 어느 항목인지 찾는다
+      const k = Object.keys(SPELL).find((w) => new RegExp("^(?:" + w.replace(/\(\?<?[=!][^)]*\)/g, "") + ")$").test(q));
+      return k ? `‘${q}’ → ‘${SPELL[k].trim()}’` : "바른 표기로 고치세요.";
+    } },
   { cat: "직선적 부정 표현", level: "확인", re: /이해하지\s?못함|수준\s?이하|노력이\s?부족|불성실|참여하지\s?않음|소극적(?:임|이며|인)|게으름|산만함/g,
     problem: "비난의 어조로 읽힐 수 있는 직접적인 부정 표현입니다(행특의 부정적 특성은 구체적 행동으로 누가 기록 권장).", basis: B.style,
     fix: "사실은 유지하되 배움·성장의 과정으로 순화해 적으세요." },
@@ -151,13 +200,26 @@ export const DEFAULT_TERMS = "# 우리 학교를 알 수 있는 명칭 (학교�
 const escRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 const ctx = (text, i, len, pad = 28) => (i > pad ? "…" : "") + text.slice(Math.max(0, i - pad), i + len + pad) + (i + len + pad < text.length ? "…" : "");
 const neisBytes = (s) => [...s].reduce((n, ch) => n + (/[ㄱ-힝]/.test(ch) ? 3 : ch === "\n" ? 2 : 1), 0);
+// 일치한 말이 더 긴 단어의 일부인지 (뒤에 조사만 붙으면 한 단어로 본다)
+const PARTICLE = /^(?:(?:은|는|이|가|을|를|의|에|에서|에게|께|와|과|로|으로|도|만|까지|부터|처럼|보다|이나|나|라는|이라는|란|사|社|측|같은|등)(?![가-힣])|(?:에서|에게|와|과|로|으로|까지|부터)(?:는|도|의|만)(?![가-힣]))/;
+// 다른 낱말 안에 흔히 들어 있는 상호명 — 이 말들만 한글 단어 경계까지 본다
+const AMBIG_BRAND = /^(?:애플|카카오|삼성|아마존|노션|캔바|메타|다음)$/;
+function partOfWord(t, i, len) {
+  const before = t[i - 1] || "", word = t.slice(i, i + len), after = t.slice(i + len);
+  if (/^[A-Za-z]/.test(word)) return /[A-Za-z]/.test(before) || /^[A-Za-z]/.test(after); // Pineapple, Notional
+  if (!AMBIG_BRAND.test(word)) return false;
+  if (/[가-힣]/.test(before)) return true;
+  return /^[가-힣]/.test(after) && !PARTICLE.test(after); // 애플리케이션, 카카오톡, 삼성분립
+}
+// 받침 번호 (0: 없음, 4: ㄴ, 8: ㄹ …)
+const jong = (ch) => { const c = (ch || "").charCodeAt(0) - 0xac00; return c >= 0 && c < 11172 ? c % 28 : -1; };
 const norm = (s) => String(s || "").replace(/^\(\d학기\)/, "").replace(/[\s·ㆍ・]/g, "");
 
 export function runRules(record, { customTerms = [] } = {}) {
   const items = [];
   const seen = new Set();
   const add = (e, o) => {
-    const key = [e.area, e.grade, e.subject, o.category, o.quote].join("|");
+    const key = [e.area, e.grade, e.subject, o.category, o.level, o.quote].join("|");
     if (seen.has(key)) return;
     seen.add(key);
     items.push({ id: `r${items.length + 1}`, source: "규칙", area: e.area, grade: e.grade, subject: e.subject || "", ...o });
@@ -175,10 +237,12 @@ export function runRules(record, { customTerms = [] } = {}) {
         for (const m of t.matchAll(one(re))) {
           const q = m[0].trim();
           if (!q || rule.skip?.(q, e)) continue;
+          // 상호명은 단어 전체로 판단 (‘애플리케이션’의 ‘애플’, ‘카카오톡’ 안의 ‘카카오’ 등은 건너뜀)
+          if (rule.brands && partOfWord(t, m.index, m[0].length)) continue;
           // 대학명 규칙이 '대학교'만 단독으로 잡는 경우 등 너무 짧은 일치는 건너뜀
           if (rule.cat === "대학명" && /^(?:대학교|대학원)$/.test(q)) continue;
           add(e, {
-            level: rule.level, category: rule.cat, quote: q, context: ctx(t, m.index, m[0].length),
+            level: typeof rule.level === "function" ? rule.level(q, t, m.index) : rule.level, category: rule.cat, quote: q, context: ctx(t, m.index, m[0].length),
             problem: rule.problem, basis: rule.basis,
             fix: to ? `‘${q}’ → ‘${to}’` : typeof rule.fix === "function" ? rule.fix(q) : rule.fix,
           });
@@ -202,7 +266,7 @@ export function runRules(record, { customTerms = [] } = {}) {
     // 학교 표현 규정의 영문 약어 (AI → 인공지능 등)
     for (const [re, to] of EN_SCHOOL) {
       const m = t.match(re);
-      if (m) add(e, { level: "확인", category: "학교 표현 규정(영문 약어)", quote: m[0], context: ctx(t, t.search(re), m[0].length),
+      if (m) add(e, { level: "주의", category: "학교 표현 규정(영문 약어)", quote: m[0], context: ctx(t, t.search(re), m[0].length),
         problem: `‘${m[0]}’은(는) 기재요령상 허용될 수 있으나 학교 표현 규정에서는 한글 표기를 권장합니다.`, basis: B.style, fix: `‘${m[0]}’ → ‘${to}’` });
     }
 
@@ -211,18 +275,20 @@ export function runRules(record, { customTerms = [] } = {}) {
     const words = [...new Set((t.match(/[A-Za-z][A-Za-z0-9&\-]*[A-Za-z0-9]|(?<![A-Za-z])[A-Za-z](?=[0-9])/g) || []).map((w) => w.trim()))]
       .filter((w) => w.length >= 2 && !/^O+$/.test(w) && !EN_OK.has(w.toUpperCase()) && !/^(?:AI|IoT|IOT|R&D)$/.test(w) && !flaggedBrand.has(w.toLowerCase()));
     if (words.length) {
-      add(e, { level: "확인", category: "영문 표기", quote: words.slice(0, 6).join(", ") + (words.length > 6 ? ` 외 ${words.length - 6}개` : ""), context: "",
-        problem: "학교생활기록부는 한글로 입력하고, 외국인 성명·도서명·저자명·일반화된 명사(AI, SNS, PPT 등)·단위만 영문을 쓸 수 있습니다.", basis: B.p28,
-        fix: "한글로 바꿀 수 있는 영문은 한글로 바꾸세요(전문 용어·도서명이라면 그대로 둬도 됩니다)." });
+      const firstEn = t.search(new RegExp("(?<![A-Za-z])" + escRe(words[0]) + "(?![A-Za-z])"));
+      add(e, { level: "주의", category: "영문 표기", quote: words.slice(0, 6).join(", ") + (words.length > 6 ? ` 외 ${words.length - 6}개` : ""), context: firstEn >= 0 ? ctx(t, firstEn, words[0].length) : "",
+        problem: "학교생활기록부는 한글 입력이 원칙입니다. 외국인 성명·도서명·저자명·일반화된 명사(SNS, PPT 등)·단위 같은 특별한 경우가 아니면 한글로 적습니다.", basis: B.p28,
+        fix: "한글로 바꿀 수 있는 영문은 한글로 바꾸세요(외국인 이름·도서명·꼭 필요한 전문 용어라면 그대로 둬도 됩니다)." });
     }
 
-    // 특수문자·문단 구분 기호 — 항목당 한 건
-    const sym = [...new Set((t.replace(/\[[^\]]*삭제\]/g, "").match(/[①-⑳❶-❿●○■□▶▷◆◇★☆※♥♡◎▲△▼▽【】『』「」《》〈〉<>]|(?:^|\s)(?:\d{1,2}\)|[가나다라마바사아자차카타파하]\.|\(\d{1,2}\))(?=\s)/g) || []).map((x) => x.trim()))];
-    if (sym.length) {
-      const first = t.search(/[①-⑳❶-❿●○■□▶▷◆◇★☆※♥♡◎▲△▼▽【】『』「」《》〈〉<>]/);
-      add(e, { level: "주의", category: "특수문자·문단 기호", quote: sym.join(" "), context: first >= 0 ? ctx(t, first, 1) : "",
-        problem: "서술형 항목에는 특수문자와 문단 구분 기호(번호) 입력을 지양합니다. 도서는 ‘도서명(저자)’ 형식으로 적습니다.", basis: B.p30,
-        fix: "기호를 지우고 문장으로 이어 쓰세요. 책 제목은 『』·<> 대신 작은따옴표로 ‘도서명(저자)’." });
+    // 나이스 입력 불가(저장 오류)·변환 대상 특수문자 — 종류별로 항목당 한 건
+    const clean = t.replace(/\[[^\]]*삭제\]/g, "");
+    for (const g of SYMBOLS) {
+      const found = [...new Set(clean.match(g.re) || [])];
+      if (!found.length) continue;
+      const i = t.search(new RegExp(g.re.source));
+      add(e, { level: g.level, category: g.cat, quote: found.map((x) => x.trim() || x).join(" "), context: i >= 0 ? ctx(t, i, 1) : "",
+        problem: g.problem, basis: "나이스 입력 기준 · " + B.p30, fix: g.fix });
     }
 
     // 명사형 종결 — '~다.'로 끝난 문장
@@ -248,6 +314,37 @@ export function runRules(record, { customTerms = [] } = {}) {
     if (e.area !== "출결상황" && t.length > 20 && !/[.)』’'"]$/.test(t.trim())) add(e, { level: "확인", category: "오타·문장 오류", quote: t.trim().slice(-25), context: "",
       problem: "마지막 문장이 마침표로 끝나지 않았습니다(문장이 잘렸거나 PDF 추출 누락일 수 있음).", basis: B.p30, fix: "원본에서 문장이 끝까지 입력되었는지 확인하세요." });
 
+    // 띄어쓰기 — 틀릴 일이 분명한 형태만 (PDF 줄바꿈에서 붙은 것일 수 있어 안내를 덧붙임)
+    const lb = " (PDF 줄바꿈 자리라면 추출 과정에서 붙었을 수 있으니 원본에서 확인하세요.)";
+    for (const m of t.matchAll(/([가-힣])( ?)(수|줄)( ?)(있|없|알|모르)(?!이)/g)) {
+      const [q, pre, s1, dep, s2, next] = m;
+      if (jong(pre) !== 8 || (s1 && s2)) continue; // ‘할 수 있’처럼 ㄹ 받침 뒤 의존명사만
+      add(e, { level: "주의", category: "띄어쓰기", quote: q, context: ctx(t, m.index, q.length),
+        problem: `의존명사 ‘${dep}’는 앞뒤 말과 띄어 씁니다.`, basis: "한글 맞춤법 제42항", fix: `‘${q}’ → ‘${pre} ${dep} ${next}’${lb}` });
+    }
+    for (const m of t.matchAll(/([가-힣]*)([가-힣])(것|때)(?=[이을은도만과의에]|\s|[.,]|$)/g)) {
+      const [q, head, last, dep] = m;
+      const j = jong(last);
+      // 관형형(ㄴ·ㄹ 받침) 뒤의 ‘것’, ㄹ 받침 뒤의 ‘때’만. 낱말로 굳은 ‘날것·별것’은 제외
+      if (dep === "것" ? !(j === 4 || j === 8) || (!head && /[날별]/.test(last)) : j !== 8) continue;
+      add(e, { level: "주의", category: "띄어쓰기", quote: q, context: ctx(t, m.index, q.length),
+        problem: `의존명사 ‘${dep}’는 앞말과 띄어 씁니다.`, basis: "한글 맞춤법 제42항", fix: `‘${q}’ → ‘${head}${last} ${dep}’${lb}` });
+    }
+    for (const m of t.matchAll(/것같|뿐만아니라|수밖에없|할뿐(?=[이만]|\s)|하는데있어/g)) {
+      const fixed = { 것같: "것 같", 뿐만아니라: "뿐만 아니라", 수밖에없: "수밖에 없", 할뿐: "할 뿐", 하는데있어: "하는 데 있어" }[m[0]];
+      add(e, { level: "주의", category: "띄어쓰기", quote: m[0], context: ctx(t, m.index, m[0].length),
+        problem: "띄어 써야 할 말이 붙어 있습니다.", basis: "한글 맞춤법 띄어쓰기", fix: `‘${m[0]}’ → ‘${fixed}’${lb}` });
+    }
+    // 율/률: 모음·ㄴ 받침 뒤는 ‘율’, 그 밖의 받침 뒤는 ‘률’
+    for (const m of t.matchAll(/([가-힣]*)([가-힣])(율|률)/g)) {
+      const [q, head, last, cur] = m;
+      const j = jong(last);
+      const want = j === 0 || j === 4 ? "율" : "률";
+      if (j < 0 || cur === want) continue;
+      add(e, { level: "주의", category: "맞춤법", quote: q, context: ctx(t, m.index, q.length),
+        problem: "모음이나 ㄴ 받침 뒤에는 ‘율’, 그 밖의 받침 뒤에는 ‘률’로 적습니다.", basis: "한글 맞춤법 제11항", fix: `‘${head}${last}${cur}’ → ‘${head}${last}${want}’` });
+    }
+
     // 글자 수 (2026 기준)
     const max = MAX_CHARS[e.area];
     if (max) {
@@ -271,6 +368,27 @@ export function runRules(record, { customTerms = [] } = {}) {
     // 이수시간 0시간인데 사유가 없는 경우
     if (["자율활동", "동아리활동", "진로활동"].includes(e.area) && e.hours === 0 && !/활동\s?내용이\s?없음/.test(t)) add(e, { level: "확인", category: "이수시간 0시간", quote: "0시간", context: "",
       problem: "영역별 이수시간이 0시간이면 특기사항에 그 사유를 입력해야 합니다.", basis: "기재요령 p.83(현장점검 10-②)", fix: "예: ‘장기결석으로 활동 내용이 없음.’" });
+  }
+
+  // 영역 간 같은 문장 (2026 생기부 작성 연수 1·6항)
+  //  - 같은 활동을 자율·진로에 구분 없이 입력 금지
+  //  - 자율·진로에 다 못 쓴 내용을 행특에 그대로 복사 금지
+  const CROSS = ["자율활동", "동아리활동", "진로활동", "행동특성및종합의견"];
+  const flat = (s) => s.replace(/[\s.,'‘’"“”·()]/g, "");
+  const pool = entries.filter((e) => CROSS.includes(e.area)).map((e) => ({ e, all: flat(e.text || "") }));
+  const AREA_KO = { 자율활동: "자율", 동아리활동: "동아리", 진로활동: "진로", 행동특성및종합의견: "행특" };
+  for (const a of pool) {
+    for (const sent of (a.e.text || "").split(/(?<=[.])\s+/)) {
+      const key = flat(sent);
+      if (key.length < 25) continue;
+      const b = pool.find((o) => o !== a && o.e.area !== a.e.area && o.all.includes(key) && CROSS.indexOf(o.e.area) < CROSS.indexOf(a.e.area));
+      if (!b) continue;
+      const toBehavior = a.e.area === "행동특성및종합의견";
+      add(a.e, { level: "주의", category: "영역 간 중복 문장", quote: sent.trim().slice(0, 70), context: `${b.e.grade}학년 ${AREA_KO[b.e.area]}에도 같은 문장이 있음`,
+        problem: toBehavior ? "자율·진로 등에 다 쓰지 못한 내용을 행동특성 및 종합의견에 그대로 옮겨 쓸 수 없습니다." : "같은 활동을 영역(자율·동아리·진로)을 구분하지 않고 같은 문장으로 입력할 수 없습니다.",
+        basis: "2026 생기부 작성 연수(2차) " + (toBehavior ? "6항" : "1항") + " · 기재요령 현장점검 3-②",
+        fix: toBehavior ? "행특의 영역 특성(행동특성·종합의견)에 맞게 문장을 바꿔 쓰세요." : "활동 성격에 맞는 한 영역에만 적거나, 영역별로 다른 관점의 내용을 적으세요." });
+    }
   }
 
   // 세특 누락: 성적표에는 있는데 세특이 없는 과목
