@@ -19,6 +19,8 @@
   --warn: #d97706;
   --warn-soft: #fff4e0;
   --bad: #e5484d;
+  --lv-bad: #dc2626; /* 점검 '위반' */
+  --lv-warn: #eab308; /* 점검 '주의' */
   --bad-soft: #ffebec;
   --shadow-sm: 0 1px 2px rgba(20, 24, 40, .05), 0 1px 1px rgba(20, 24, 40, .03);
   --shadow: 0 8px 28px -10px rgba(30, 34, 70, .16), 0 2px 6px rgba(30, 34, 70, .05);
@@ -450,11 +452,16 @@ textarea.input.guide-input.mono { min-height: 100px; font: 12.5px/1.6 ui-monospa
 .ai-cta .btn-primary { flex: none; height: 40px; }
 .warnbox .btn-ghost { margin-left: 8px; }
 .lv { display: inline-flex; align-items: center; height: 24px; padding: 0 9px; border-radius: 7px; font-size: 12px; font-weight: 800; }
-.lv.bad { background: var(--bad); color: #fff; } .lv.warn { background: var(--warn); color: #fff; } .lv.info { background: var(--c4); color: #fff; }
+.lv.bad { background: var(--lv-bad); color: #fff; } .lv.warn { background: var(--lv-warn); color: #3b2a00; } .lv.info { background: var(--c4); color: #fff; }
 .lv-dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 2px; }
-.lv-dot.bad { background: var(--bad); } .lv-dot.warn { background: var(--warn); } .lv-dot.info { background: var(--c4); }
+.lv-dot.bad { background: var(--lv-bad); } .lv-dot.warn { background: var(--lv-warn); } .lv-dot.info { background: var(--c4); }
 .icard { padding: 16px 18px; margin-bottom: 12px; border-left: 4px solid var(--line); }
-.icard.lv-bad { border-left-color: var(--bad); } .icard.lv-warn { border-left-color: var(--warn); } .icard.lv-info { border-left-color: var(--c4); }
+/* 위반=빨강, 주의=노랑, 확인=파랑: 왼쪽 띠·카드 바탕·형광펜 색을 모두 달리해 한눈에 구분 */
+.icard.lv-bad { border-left: 6px solid var(--lv-bad); background: color-mix(in srgb, var(--lv-bad) 7%, var(--surface)); }
+.icard.lv-warn { border-left: 6px solid var(--lv-warn); background: color-mix(in srgb, var(--lv-warn) 9%, var(--surface)); }
+.icard.lv-info { border-left-color: var(--c4); }
+.icard.lv-bad .lv::before { content: "⛔"; margin-right: 4px; font-size: 11px; }
+.icard.lv-warn .lv::before { content: "⚠"; margin-right: 4px; font-size: 12px; }
 .icard.done { opacity: .55; } .icard.ignored { opacity: .4; }
 .icard.ignored .iquote, .icard.ignored .iprob { text-decoration: line-through; }
 .icard .q-meta { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
@@ -466,7 +473,9 @@ textarea.input.guide-input.mono { min-height: 100px; font: 12.5px/1.6 ui-monospa
 .chk input { width: 16px; height: 16px; accent-color: var(--ok); }
 .iquote { margin: 12px 0 6px; padding: 10px 12px; border-radius: 10px; background: var(--surface-2); font-size: 14.5px; line-height: 1.7; }
 mark { background: color-mix(in srgb, var(--warn) 30%, transparent); color: inherit; border-radius: 3px; padding: 0 2px; font-weight: 700; }
-.lv-bad mark { background: color-mix(in srgb, var(--bad) 24%, transparent); }
+.lv-bad mark { background: color-mix(in srgb, var(--lv-bad) 28%, transparent); text-decoration: underline wavy var(--lv-bad); text-underline-offset: 3px; }
+.lv-warn mark { background: color-mix(in srgb, var(--lv-warn) 45%, transparent); }
+.lv-info mark { background: color-mix(in srgb, var(--c4) 18%, transparent); }
 .iprob { margin: 6px 0; color: var(--text-2); font-size: 14px; }
 .ifix { display: flex; gap: 10px; align-items: baseline; padding: 8px 12px; border-radius: 10px; background: var(--ok-soft); font-size: 14px; }
 .ifix span { display: inline-flex; align-items: center; gap: 4px; flex: none; font-weight: 700; color: var(--ok); font-size: 13px; }
