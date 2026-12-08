@@ -70,6 +70,7 @@ const S = {
   filter: { cat: "all", area: "all", kept: false, q: "" },
   openAll: false,
   uni: null, uniState: "idle", uniError: "",
+  uniFor: "", uniFocus: new Set(), // uniFor: 검색했던 대학·학과, uniFocus: 고른 대학 면접 평가요소 이름
   practice: null,
   tab: "data",
   edit: { fmt: "md", draft: null }, // 파일로 저장·편집 카드 (draft: 사용자가 고친 내용, null이면 레코드에서 새로 생성)
@@ -424,7 +425,8 @@ function loadRecord(record, { keepResults = false } = {}) {
   S.recordText = recordToText(record);
   S.inspectText = inspectText(record);
   S.edit = { fmt: S.edit?.fmt || "md", draft: null };
-  if (!keepResults) Object.assign(S, { review: null, reviewState: "idle", questions: [], qState: "idle", uni: null, uniState: "idle", practice: null, inspect: newInspect() });
+  if (!keepResults) Object.assign(S, { review: null, reviewState: "idle", questions: [], qState: "idle", uni: null, uniState: "idle", uniFocus: new Set(), practice: null, inspect: newInspect() });
+  renderGuide();
   // 파일명에는 학생 이름이 들어가는 경우가 많아 표시하지 않는다
   const src = SOURCE_LABEL[record.meta.source] || "파일";
   $("#fileMeta").textContent = recordCount(record)
@@ -526,7 +528,7 @@ async function runQuestions() {
     const res = await fetch("/api/questions", {
       method: "POST",
       headers: { "Content-Type": "application/json", ...authHeaders() },
-      body: JSON.stringify({ record: S.recordText, target: target(), count: S.opts.count, focus: [...S.opts.focus], followDepth: S.opts.depth, includeBasic: S.opts.basic }),
+      body: JSON.stringify({ record: S.recordText, target: target(), count: S.opts.count, focus: [...S.opts.focus], followDepth: S.opts.depth, includeBasic: S.opts.basic, ...uniForQuestions() }),
     });
     if (!res.ok) { const d = await res.json().catch(() => ({})); if (d.needKey) openKeyDialog(); throw new Error(d.error || `요청 실패 (${res.status})`); }
     const reader = res.body.getReader();
@@ -1508,6 +1510,10 @@ function renderUniv() {
     const u = S.uni;
     const list = (arr) => (Array.isArray(arr) && arr.length ? `<ul class="dots">${arr.map((x) => `<li>${esc(x)}</li>`).join("")}</ul>` : `<p class="hint" style="text-align:left">정보 없음</p>`);
     body = `${u.notice ? `<p class="key-fmt warn" style="margin:0 0 12px">${esc(u.notice)}</p>` : ""}${u.overview ? `<div class="card sec"><div class="sec-head"><h3>${esc([u.university, u.major].filter(Boolean).join(" ") || "개요")}</h3></div><p style="margin:0;color:var(--text-2)">${esc(u.overview)}</p></div>` : ""}
+      <div class="card sec"><div class="sec-head"><h3>모집요강 · 면접평가</h3><span class="sub">${esc(u.guideYear || u.searchedYear || "")}</span></div>
+        <div class="guide-box" style="background:transparent;border:0;padding:0">${guideLinks(u)}
+        ${u.interviewMethod ? `<p class="g-method">${esc(u.interviewMethod)}</p>` : ""}
+        ${(u.interviewElements || []).length ? `<ul class="dots">${u.interviewElements.map((x) => `<li><b>${esc(x.name)}</b>${x.weight ? ` (${esc(x.weight)})` : ""}${x.desc ? ` — ${esc(x.desc)}` : ""}</li>`).join("")}</ul>` : ""}</div></div>
       <div class="uni-grid">
         <div class="card uni-card"><h4>${icon("users")}인재상</h4>${list(u.talent)}</div>
         <div class="card uni-card"><h4>${icon("target")}평가요소</h4>${list(u.evaluation)}</div>
@@ -1526,10 +1532,55 @@ function renderUniv() {
 async function runUniv() {
   const t = target();
   if (!t.university && !t.major) { toast("대학 또는 학과를 입력하세요.", true); $("#univ").focus(); return; }
-  S.uniState = "loading"; renderUniv(); renderTabs();
-  try { S.uni = await api("/api/university", { target: t }); S.uniState = "done"; }
+  S.uniState = "loading"; renderUniv(); renderTabs(); renderGuide();
+  try { S.uni = await api("/api/university", { target: t }); S.uniState = "done"; S.uniFor = uniKey(); S.uniFocus = new Set(); }
   catch (e) { S.uniState = "error"; S.uniError = e.message; }
-  renderUniv(); renderTabs();
+  renderUniv(); renderTabs(); renderGuide();
+}
+
+// ---------------- 왼쪽 패널: 모집요강 링크 · 대학 면접 평가요소 ----------------
+const uniKey = () => [$("#univ").value.trim(), $("#major").value.trim()].join("|");
+const uniFresh = () => S.uni && S.uniFor === uniKey();
+
+// 질문 생성 요청에 붙일 대학 면접 평가요소·면접 방식 (입력한 대학·학과가 검색 때와 같을 때만)
+function uniForQuestions() {
+  if (!uniFresh()) return {};
+  const els = (S.uni.interviewElements || []).filter((x) => S.uniFocus.has(x.name));
+  return { uniFocus: els, uniMethod: S.uni.interviewMethod && !/확인\s?필요/.test(S.uni.interviewMethod) ? S.uni.interviewMethod : "" };
+}
+
+function guideLinks(u) {
+  const link = (href, text) => `<a href="${esc(href)}" target="_blank" rel="noopener noreferrer">${icon("link")}<span>${esc(text)}</span></a>`;
+  const official = u.guideUrl ? link(u.guideUrl, `${u.guideYear && !/확인/.test(u.guideYear) ? u.guideYear + " " : ""}${u.guideTitle && !/확인/.test(u.guideTitle) ? u.guideTitle : "모집요강"} (공식)`) : "";
+  return `${official}${u.searchUrl ? link(u.searchUrl, `Google에서 ${u.searchedYear || ""} 모집요강 찾기`) : ""}${!u.guideUrl ? `<span class="g-meta">공식 모집요강 주소를 확인하지 못해 검색 링크만 드립니다.</span>` : ""}`;
+}
+
+function renderGuide() {
+  const box = $("#guideBox"), btn = $("#guideBtn");
+  if (!box) return;
+  btn.disabled = S.uniState === "loading";
+  btn.innerHTML = `${icon("globe")}${S.uniState === "loading" ? "모집요강 검색 중…" : S.uni ? "모집요강 · 면접 평가 다시 검색" : "모집요강 · 면접 평가 검색"}`;
+  if (S.uniState === "loading") { box.innerHTML = `<div class="guide-box"><span class="g-meta">Google 검색으로 모집요강의 면접평가 방법을 찾는 중입니다(20~40초).</span></div>`; return; }
+  if (S.uniState === "error") { box.innerHTML = `<div class="guide-box warn"><span>${esc(S.uniError)}</span></div>`; return; }
+  if (!S.uni) { box.innerHTML = ""; return; }
+  const u = S.uni;
+  if (!uniFresh()) { box.innerHTML = `<div class="guide-box stale"><span class="g-meta">대학·학과가 바뀌었습니다. 다시 검색하면 새 모집요강 기준으로 바뀝니다.</span></div>`; return; }
+  const els = u.interviewElements || [];
+  const method = u.interviewMethod && !/^확인\s?필요$/.test(u.interviewMethod.trim()) ? u.interviewMethod : "";
+  box.innerHTML = `<div class="guide-box">
+    ${guideLinks(u)}
+    ${method ? `<p class="g-method"><span class="g-label">면접평가 방법</span> ${esc(method)}</p>` : ""}
+    ${els.length ? `<div><div class="g-label" style="margin-bottom:6px">이 대학 면접 평가요소 <span class="g-meta">눌러서 질문 생성에 반영</span></div>
+      <div class="pick" id="uniPick">${els.map((x) => `<button type="button" data-v="${esc(x.name)}" class="${S.uniFocus.has(x.name) ? "on" : ""}" title="${esc(x.desc || "")}">${esc(x.name)}${x.weight ? `<small>${esc(x.weight)}</small>` : ""}</button>`).join("")}</div></div>`
+      : `<span class="g-meta">모집요강에서 면접 평가요소를 확인하지 못했습니다. 위 링크에서 직접 확인하세요.</span>`}
+    <span class="g-meta">AI가 검색해 요약한 내용입니다. 최종 확인은 대학 모집요강으로 하세요.</span>
+  </div>`;
+  $("#uniPick")?.addEventListener("click", (e) => {
+    const b = e.target.closest("button"); if (!b) return;
+    const v = b.dataset.v;
+    S.uniFocus.has(v) ? S.uniFocus.delete(v) : S.uniFocus.add(v);
+    b.classList.toggle("on");
+  });
 }
 
 // ---------------- 초기화 ----------------
@@ -1540,7 +1591,8 @@ async function init() {
   initSide();
   $(".tabs").onclick = (e) => { const b = e.target.closest("button[data-tab]"); if (b) { setTab(b.dataset.tab); if (b.dataset.tab === "univ") renderUniv(); } };
   $("#privacyBtn").onclick = () => $("#privacyDlg").showModal();
-  ["#univ", "#major"].forEach((s) => $(s).addEventListener("change", () => S.tab === "univ" && renderUniv()));
+  ["#univ", "#major"].forEach((s) => $(s).addEventListener("change", () => { renderGuide(); if (S.tab === "univ") renderUniv(); }));
+  $("#guideBtn").onclick = runUniv;
   window.addEventListener("beforeunload", (e) => { if (S.questions.length || S.inspect.ai.length || allInspectItems().some((x) => x.done)) { e.preventDefault(); e.returnValue = ""; } });
   initKeyDialog();
   document.addEventListener("click", (e) => { const b = e.target.closest("[data-export]"); if (b) { const [k, f] = b.dataset.export.split(":"); runExport(k, f, b); } });

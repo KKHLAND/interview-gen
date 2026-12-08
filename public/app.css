@@ -526,3 +526,18 @@ mark { background: color-mix(in srgb, var(--warn) 30%, transparent); color: inhe
   .print-root p.li .bul { display: inline-block; min-width: 10pt; color: #444; }
   .print-root .lbl { font-weight: 700; color: #333; }
 }
+
+/* 왼쪽 패널: 모집요강 · 면접 평가요소 */
+.guide { margin: -4px 0 14px; }
+.guide #guideBtn { width: 100%; justify-content: center; }
+.guide-box { margin-top: 8px; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--line); background: var(--surface-2); font-size: 12.5px; color: var(--text-2); display: flex; flex-direction: column; gap: 8px; }
+.guide-box a { color: var(--accent-text); text-decoration: none; font-weight: 600; display: inline-flex; align-items: center; gap: 5px; word-break: break-all; }
+.guide-box a:hover { text-decoration: underline; }
+.guide-box a svg.i { width: 14px; height: 14px; flex: none; }
+.guide-box .g-meta { color: var(--text-3); font-size: 12px; }
+.guide-box .g-method { margin: 0; line-height: 1.5; }
+.guide-box .g-label { font-weight: 600; color: var(--text-2); }
+.guide-box .pick button { height: auto; min-height: 30px; padding: 5px 11px; text-align: left; line-height: 1.3; }
+.guide-box .pick button small { opacity: .75; margin-left: 4px; }
+.guide-box.warn { border-color: color-mix(in srgb, #d97706 40%, var(--line)); }
+.guide-box.stale { opacity: .6; }
