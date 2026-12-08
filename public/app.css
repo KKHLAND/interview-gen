@@ -541,3 +541,19 @@ mark { background: color-mix(in srgb, var(--warn) 30%, transparent); color: inhe
 .guide-box .pick button small { opacity: .75; margin-left: 4px; }
 .guide-box.warn { border-color: color-mix(in srgb, #d97706 40%, var(--line)); }
 .guide-box.stale { opacity: .6; }
+.guide #admBtn { width: 100%; justify-content: center; }
+.guide #admBtn small { color: var(--text-3); font-weight: 400; }
+.g-links { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.g-links:empty { display: none; }
+.g-links a { display: inline-flex; align-items: center; gap: 4px; height: 28px; padding: 0 10px; border-radius: 999px; border: 1px solid var(--line); background: var(--surface); color: var(--text-2); font-size: 12px; text-decoration: none; }
+.g-links a:hover { color: var(--accent-text); border-color: color-mix(in srgb, var(--accent) 35%, var(--line)); }
+.g-links a svg.i { width: 13px; height: 13px; }
+.g-sel { margin: 0; padding-left: 16px; display: flex; flex-direction: column; gap: 4px; }
+.g-sel li { line-height: 1.45; }
+.guide-box details summary { cursor: pointer; color: var(--text-3); font-size: 12px; }
+.guide-box .pick button .tag { font-size: 10.5px; opacity: .7; margin-right: 4px; }
+.g-ai { align-self: flex-start; background: none; border: 0; padding: 0; color: var(--text-3); font-size: 12px; text-decoration: underline; cursor: pointer; }
+.g-ai:hover { color: var(--accent-text); }
+.g-add { display: flex; gap: 6px; margin-top: 8px; }
+.g-add input { flex: 1; min-width: 0; height: 32px; padding: 0 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--surface); font-size: 12.5px; outline: none; }
+.g-add input:focus { border-color: var(--accent); }

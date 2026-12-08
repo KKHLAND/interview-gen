@@ -122,8 +122,13 @@
             <input id="major" placeholder="예: 지구환경과학부" autocomplete="off" />
           </div>
           <div class="guide" id="guide">
-            <button class="btn-ghost sm" id="guideBtn" type="button"><span data-icon="globe"></span>모집요강 · 면접 평가 검색</button>
+            <button class="btn-ghost sm" id="admBtn" type="button"><span data-icon="list"></span>면접 평가요소 불러오기 <small>(키 불필요)</small></button>
+            <div class="g-links" id="gLinks"></div>
             <div id="guideBox"></div>
+            <div class="g-add">
+              <input id="elInput" placeholder="평가요소 직접 추가 (예: 전공 적합성, 의사소통)" autocomplete="off" />
+              <button class="btn-ghost sm" id="elAdd" type="button">추가</button>
+            </div>
           </div>
           <div class="field-row">
             <div class="field">
