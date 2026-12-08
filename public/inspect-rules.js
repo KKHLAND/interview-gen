@@ -164,7 +164,7 @@ const RULES = [
     fix: "활동내용에서 기관명을 빼세요." },
 
   // ---- 맞춤법 (자주 틀리는 말) ----
-  { cat: "맞춤법", level: "주의", re: new RegExp(Object.keys(SPELL).join("|"), "g"),
+  { cat: "맞춤법", level: "위반", re: new RegExp(Object.keys(SPELL).join("|"), "g"),
     problem: "맞춤법에 맞지 않는 표기입니다.", basis: "한글 맞춤법", fix: (q) => {
       // 앞뒤 조건(lookaround)을 떼고 일치한 말이 어느 항목인지 찾는다
       const k = Object.keys(SPELL).find((w) => new RegExp("^(?:" + w.replace(/\(\?<?[=!][^)]*\)/g, "") + ")$").test(q));
@@ -309,7 +309,7 @@ export function runRules(record, { customTerms = [] } = {}) {
       for (const m of t.matchAll(re)) {
         // 작은따옴표 안(도서명·작품명)의 반복은 원래 제목일 수 있어 건너뜀
         if (label === "같은 단어 연속 반복" && (t.slice(0, m.index).match(/['‘’]/g) || []).length % 2 === 1) continue;
-        add(e, { level: "주의", category: "오타·문장 오류", quote: m[0].trim() || m[0], context: ctx(t, m.index, m[0].length),
+        add(e, { level: "위반", category: "오타·문장 오류", quote: m[0].trim() || m[0], context: ctx(t, m.index, m[0].length),
           problem: `${label}이(가) 있습니다.`, basis: "맞춤법·문장 부호 규정", fix });
       }
     }
@@ -321,7 +321,7 @@ export function runRules(record, { customTerms = [] } = {}) {
     for (const m of t.matchAll(/([가-힣])( ?)(수|줄)( ?)(있|없|알|모르)(?!이)/g)) {
       const [q, pre, s1, dep, s2, next] = m;
       if (jong(pre) !== 8 || (s1 && s2)) continue; // ‘할 수 있’처럼 ㄹ 받침 뒤 의존명사만
-      add(e, { level: "주의", category: "띄어쓰기", quote: q, context: ctx(t, m.index, q.length),
+      add(e, { level: "위반", category: "띄어쓰기", quote: q, context: ctx(t, m.index, q.length),
         problem: `의존명사 ‘${dep}’는 앞뒤 말과 띄어 씁니다.`, basis: "한글 맞춤법 제42항", fix: `‘${q}’ → ‘${pre} ${dep} ${next}’${lb}` });
     }
     for (const m of t.matchAll(/([가-힣]*)([가-힣])(것|때)(?=[이을은도만과의에]|\s|[.,]|$)/g)) {
@@ -329,12 +329,12 @@ export function runRules(record, { customTerms = [] } = {}) {
       const j = jong(last);
       // 관형형(ㄴ·ㄹ 받침) 뒤의 ‘것’, ㄹ 받침 뒤의 ‘때’만. 낱말로 굳은 ‘날것·별것’은 제외
       if (dep === "것" ? !(j === 4 || j === 8) || (!head && /[날별]/.test(last)) : j !== 8) continue;
-      add(e, { level: "주의", category: "띄어쓰기", quote: q, context: ctx(t, m.index, q.length),
+      add(e, { level: "위반", category: "띄어쓰기", quote: q, context: ctx(t, m.index, q.length),
         problem: `의존명사 ‘${dep}’는 앞말과 띄어 씁니다.`, basis: "한글 맞춤법 제42항", fix: `‘${q}’ → ‘${head}${last} ${dep}’${lb}` });
     }
     for (const m of t.matchAll(/것같|뿐만아니라|수밖에없|할뿐(?=[이만]|\s)|하는데있어/g)) {
       const fixed = { 것같: "것 같", 뿐만아니라: "뿐만 아니라", 수밖에없: "수밖에 없", 할뿐: "할 뿐", 하는데있어: "하는 데 있어" }[m[0]];
-      add(e, { level: "주의", category: "띄어쓰기", quote: m[0], context: ctx(t, m.index, m[0].length),
+      add(e, { level: "위반", category: "띄어쓰기", quote: m[0], context: ctx(t, m.index, m[0].length),
         problem: "띄어 써야 할 말이 붙어 있습니다.", basis: "한글 맞춤법 띄어쓰기", fix: `‘${m[0]}’ → ‘${fixed}’${lb}` });
     }
     // 율/률: 모음·ㄴ 받침 뒤는 ‘율’, 그 밖의 받침 뒤는 ‘률’
@@ -343,7 +343,7 @@ export function runRules(record, { customTerms = [] } = {}) {
       const j = jong(last);
       const want = j === 0 || j === 4 ? "율" : "률";
       if (j < 0 || cur === want) continue;
-      add(e, { level: "주의", category: "맞춤법", quote: q, context: ctx(t, m.index, q.length),
+      add(e, { level: "위반", category: "맞춤법", quote: q, context: ctx(t, m.index, q.length),
         problem: "모음이나 ㄴ 받침 뒤에는 ‘율’, 그 밖의 받침 뒤에는 ‘률’로 적습니다.", basis: "한글 맞춤법 제11항", fix: `‘${head}${last}${cur}’ → ‘${head}${last}${want}’` });
     }
 
