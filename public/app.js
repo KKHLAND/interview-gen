@@ -1512,7 +1512,7 @@ function renderUniv() {
     const list = (arr) => (Array.isArray(arr) && arr.length ? `<ul class="dots">${arr.map((x) => `<li>${esc(x)}</li>`).join("")}</ul>` : `<p class="hint" style="text-align:left">정보 없음</p>`);
     body = `${u.notice ? `<p class="key-fmt warn" style="margin:0 0 12px">${esc(u.notice)}</p>` : ""}${u.overview ? `<div class="card sec"><div class="sec-head"><h3>${esc([u.university, u.major].filter(Boolean).join(" ") || "개요")}</h3></div><p style="margin:0;color:var(--text-2)">${esc(u.overview)}</p></div>` : ""}
       <div class="card sec"><div class="sec-head"><h3>모집요강 · 면접평가</h3><span class="sub">${esc(u.guideYear || u.searchedYear || "")}</span></div>
-        <div class="guide-box" style="background:transparent;border:0;padding:0">${guideLinks(u)}
+        <div class="guide-box" style="background:transparent;border:0;padding:0">${guideLinks(u)}${CAUTION}
         ${u.interviewMethod ? `<p class="g-method">${esc(u.interviewMethod)}</p>` : ""}
         ${(u.interviewElements || []).length ? `<ul class="dots">${u.interviewElements.map((x) => `<li><b>${esc(x.name)}</b>${x.weight ? ` (${esc(x.weight)})` : ""}${x.desc ? ` — ${esc(x.desc)}` : ""}</li>`).join("")}</ul>` : ""}</div></div>
       <div class="uni-grid">
@@ -1566,6 +1566,8 @@ function uniForQuestions() {
   else if (admFresh()) method = (S.adm.selections || []).filter((s) => s.stages.length).slice(0, 3).map((s) => `${s.selection}(${s.unit}): ${s.stages.join(", ")}`).join(" / ");
   return els.length || method ? { uniFocus: els, uniMethod: method } : {};
 }
+
+const CAUTION = `<p class="g-caution">⚠ 주의: AI(Google 검색)가 요약한 면접 내용은 틀린 경우가 있습니다. 반드시 이 앱이 제공하는 대학 입시요강(모집요강) 링크에 직접 들어가 면접 방식·평가요소를 다시 한 번 확인하세요.</p>`;
 
 function guideLinks(u) {
   const link = (href, text) => `<a href="${esc(href)}" target="_blank" rel="noopener noreferrer">${icon("link")}<span>${esc(text)}</span></a>`;
@@ -1630,7 +1632,7 @@ function renderGuide() {
   else if (admFresh() && S.adm.found) html += `<span class="g-meta">정리된 자료에 평가요소가 없습니다. 위 Google 링크로 모집요강을 확인하고 아래에 직접 추가하세요.</span>`;
 
   if (univ || major) html += `<button type="button" class="g-ai" id="aiSearch">${S.uniState === "loading" ? "" : "찾는 내용이 없으면: AI로 Google 검색 (Gemini 키·한도 사용)"}</button>`;
-  if (admFresh() || uniFresh()) html += `<span class="g-meta">자동으로 모은 자료입니다. 최종 확인은 대학 모집요강으로 하세요.</span>`;
+  if (univ || major) html += CAUTION;
 
   box.innerHTML = html ? `<div class="guide-box${S.admState === "error" || S.uniState === "error" ? " warn" : ""}">${html}</div>` : "";
   $("#uniPick")?.addEventListener("click", (e) => {

@@ -566,3 +566,6 @@ mark { background: color-mix(in srgb, var(--warn) 30%, transparent); color: inhe
 .g-add { display: flex; gap: 6px; margin-top: 8px; }
 .g-add input { flex: 1; min-width: 0; height: 32px; padding: 0 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--surface); font-size: 12.5px; outline: none; }
 .g-add input:focus { border-color: var(--accent); }
+
+/* 입시요강 직접 확인 주의 문구 (빨간 글씨) */
+.g-caution { margin: 6px 0 0; color: var(--lv-bad, #dc2626); font-weight: 700; font-size: 12.5px; line-height: 1.5; }
