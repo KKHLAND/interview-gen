@@ -1,6 +1,6 @@
 import * as pdfjsLib from "/vendor/pdf.min.mjs";
 import { parseSaenggibu, recordToText, inspectText } from "/parser.js";
-import { runRules, inspectEntries, parseCustomTerms, DEFAULT_TERMS, LEVELS, INSPECT_AREAS } from "/inspect-rules.js";
+import { runRules, inspectEntries, parseCustomTerms, parseSchoolWords, DEFAULT_TERMS, LEVELS, INSPECT_AREAS } from "/inspect-rules.js";
 import { makeOcr } from "/ocr.js";
 import { toPrintHtml, toText, toDocx, toHwpx } from "/exporters.js";
 import { recordCount, recordToJSON, jsonToRecord, recordToMarkdown, markdownToRecord, recordToWorkbook, workbookToRecord } from "/formats.js";
@@ -469,16 +469,15 @@ function initSide() {
   $("#modeSeg").onclick = (e) => { const b = e.target.closest("button"); if (b && b.dataset.v !== S.mode) enterMode(b.dataset.v); };
 
   // 점검 설정: 추가 지침·학교 고유 명칭은 이 브라우저에 저장한다
-  const guide = $("#inspectGuide"), terms = $("#customTerms");
+  const guide = $("#inspectGuide"), terms = $("#customTerms"), school = $("#schoolWords");
   guide.value = lget("inspect_guide");
+  school.value = lget("inspect_school");
   terms.value = lget("inspect_terms") || DEFAULT_TERMS;
   guide.oninput = () => lset("inspect_guide", guide.value);
   let termTimer;
-  terms.oninput = () => {
-    lset("inspect_terms", terms.value === DEFAULT_TERMS ? "" : terms.value);
-    clearTimeout(termTimer);
-    termTimer = setTimeout(() => { if (S.record && S.mode === "inspect") { runRuleCheck(); renderInspect(); } }, 600);
-  };
+  const rerun = () => { clearTimeout(termTimer); termTimer = setTimeout(() => { if (S.record && S.mode === "inspect") { runRuleCheck(); renderInspect(); renderTabs(); } }, 600); };
+  terms.oninput = () => { lset("inspect_terms", terms.value === DEFAULT_TERMS ? "" : terms.value); rerun(); };
+  school.oninput = () => { lset("inspect_school", school.value); rerun(); };
   $("#inspectBtn").onclick = runInspectAI;
 }
 
@@ -746,7 +745,7 @@ function weightedRank(rows) {
 
 // ---------------- 패널: 생기부 점검 ----------------
 const I_AREA_LABEL = { 출결상황: "출결", 자율활동: "자율", 동아리활동: "동아리", 진로활동: "진로", 세부능력및특기사항: "세특", 독서활동상황: "독서", 행동특성및종합의견: "행특", 기타: "기타" };
-const LEVEL_CLS = { 위반: "bad", 주의: "warn", 확인: "info" };
+const LEVEL_CLS = { 위반: "bad", 수정: "warn", 확인: "info", 참고: "note" };
 const itemKey = (x) => [x.source, x.area, x.grade, x.subject, x.category, x.quote].join("|");
 const allInspectItems = () => [...S.inspect.rule, ...S.inspect.ai];
 
@@ -754,7 +753,7 @@ const allInspectItems = () => [...S.inspect.rule, ...S.inspect.ai];
 function runRuleCheck() {
   if (!S.record) return;
   const prev = new Map(S.inspect.rule.map((x) => [itemKey(x), x]));
-  S.inspect.rule = runRules(S.record, { customTerms: parseCustomTerms($("#customTerms").value) }).map((x) => {
+  S.inspect.rule = runRules(S.record, { customTerms: parseCustomTerms($("#customTerms").value), schoolWords: parseSchoolWords($("#schoolWords").value) }).map((x) => {
     const p = prev.get(itemKey(x));
     return p ? { ...x, done: p.done, ignored: p.ignored } : x;
   });
@@ -904,15 +903,16 @@ function renderInspect() {
     <div class="card i-summary">
       <div class="i-stats">
         <div class="i-stat bad"><small>위반</small><b>${cnt("위반")}</b><em>기재 불가</em></div>
-        <div class="i-stat warn"><small>주의</small><b>${cnt("주의")}</b><em>수정 권장</em></div>
-        <div class="i-stat info"><small>확인</small><b>${cnt("확인")}</b><em>사람이 판단</em></div>
+        <div class="i-stat warn"><small>수정</small><b>${cnt("수정")}</b><em>오탈자·비문</em></div>
+        <div class="i-stat info"><small>확인</small><b>${cnt("확인")}</b><em>교사 판단</em></div>
+        <div class="i-stat note"><small>참고</small><b>${cnt("참고")}</b><em>살펴볼 만함</em></div>
         <div class="i-stat"><small>처리 완료</small><b id="iDoneN">${doneN}<span>/${all.length}</span></b><em>체크한 항목</em></div>
       </div>
       <div class="i-actions">
         <button class="btn-ghost sm" id="iRerun" type="button">${icon("refresh")}규칙 점검 다시</button>
         <button class="btn-ghost sm" id="iXlsx" type="button">${icon("download")}엑셀(.xlsx)로 내보내기</button>
       </div>
-      <p class="hint" style="text-align:left;margin:8px 0 0">규칙 점검 ${I.rule.length}건${I.state === "done" ? ` · AI 정밀 점검 ${I.ai.length}건` : ""} · 기준: 2026학년도 기재요령(고등학교)·현장점검 도움자료·학교 표현 규정. 자동 점검은 보조 도구이니 최종 판단은 원본(NEIS)으로 확인하세요.</p>
+      <p class="hint" style="text-align:left;margin:8px 0 0">규칙 점검 ${I.rule.length}건${I.state === "done" ? ` · AI 정밀 점검 ${I.ai.length}건` : ""} · 기준: 2026학년도 기재요령(고등학교)·현장점검 도움자료·포털 기재 문의(Q&A)·학교 표현 규정. 규정에 없는 것은 위반이라 하지 않습니다. 자동 점검은 보조 도구이며, 사실 여부와 최종 판단은 교사와 학교 학업성적관리위원회에 있습니다.</p>
     </div>
     ${aiBlock}
     <div class="card q-toolbar">
@@ -970,7 +970,7 @@ async function exportInspectXlsx() {
   if (!items.length) return toast("내보낼 점검 결과가 없습니다.", true);
   try {
     const XLSX = await loadXLSX();
-    const order = { 위반: 0, 주의: 1, 확인: 2 };
+    const order = { 위반: 0, 수정: 1, 확인: 2, 참고: 3 };
     const ai = (a) => { const i = INSPECT_AREAS.indexOf(a); return i < 0 ? 99 : i; };
     const sorted = [...items].sort((a, b) => order[a.level] - order[b.level] || ai(a.area) - ai(b.area) || a.grade - b.grade);
     const head = ["번호", "수준", "학년", "영역", "과목", "문제 유형", "문제 구절", "앞뒤 문맥", "문제 내용", "근거", "수정 방향", "점검 방식", "처리 여부"];
@@ -982,7 +982,8 @@ async function exportInspectXlsx() {
     const sum = [
       ["생기부 점검 결과"], ["점검일", today()],
       ["기준", "2026학년도 학교생활기록부 기재요령(고등학교)·현장점검 도움자료·학교 표현 규정"],
-      [], ["수준", "건수"], ["위반", cnt("위반")], ["주의", cnt("주의")], ["확인", cnt("확인")], ["합계", items.length],
+      [], ["수준", "건수"], ["위반", cnt("위반")], ["수정", cnt("수정")], ["확인", cnt("확인")], ["참고", cnt("참고")], ["합계", items.length],
+      [], ["수준 뜻", "위반: 기재요령 금지 근거가 분명함 / 수정: 명백한 오탈자·띄어쓰기·부호·비문 / 확인: 교사 판단 필요 / 참고: 규정은 아니지만 살펴볼 만함"],
       ["처리 완료", items.filter((x) => x.done).length], [],
       ["규칙 점검", items.filter((x) => x.source === "규칙").length], ["AI 정밀 점검", items.filter((x) => x.source === "AI").length],
       ...(S.inspect.overview ? [[], ["AI 점검 총평", S.inspect.overview]] : []),
